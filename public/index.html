@@ -1,0 +1,143 @@
+<!doctype html>
+<!-- public/index.html - the one screen. Plain HTML + JS, no framework, so it works on any device with no log-in (L5).
+     One clear input, the DECISION FIRST, then the evidence (file + row, or clause), and the four states: loading, not found,
+     needs a person, error (L6). It only talks to /api/run, /api/samples and /api/health. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sankalp pilot: claims, stock and scheme checks</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b2430; --mute:#5c6b7a; --line:#dde2e8; --blue:#1f4e8c; --green:#1c7c4a; --red:#b3261e; --amber:#a15c00; --violet:#5b3ea8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--blue); color:#fff; padding:14px 20px; }
+  header h1 { margin:0; font-size:18px; } header p { margin:2px 0 0; font-size:13px; opacity:.85; }
+  main { max-width:1100px; margin:0 auto; padding:16px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+  .tab { border:1px solid var(--line); background:#fff; border-radius:20px; padding:7px 14px; cursor:pointer; font:inherit; }
+  .tab.on { background:var(--blue); color:#fff; border-color:var(--blue); }
+  textarea, input { width:100%; border:1px solid var(--line); border-radius:8px; padding:9px; font:inherit; }
+  textarea { min-height:110px; resize:vertical; }
+  .row { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; margin:8px 0; }
+  button.go { background:var(--blue); color:#fff; border:0; border-radius:8px; padding:10px 18px; font:inherit; cursor:pointer; }
+  button.go:disabled { opacity:.5; cursor:wait; }
+  .hint { color:var(--mute); font-size:13px; margin:4px 0 8px; }
+  .samples { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 10px; }
+  .chip { font-size:12px; border:1px solid var(--line); background:#f3f6fa; border-radius:14px; padding:3px 9px; cursor:pointer; }
+  .badge { display:inline-block; color:#fff; border-radius:6px; padding:3px 10px; font-weight:600; font-size:14px; }
+  .approve,.ok { background:var(--green); } .reject { background:var(--red); } .needs_person,.warn_stockist_stock { background:var(--amber); }
+  .not_found { background:#444; } .separate_route,.info { background:var(--violet); } [class*="flag_"] { background:var(--red); }
+  table { border-collapse:collapse; width:100%; font-size:13px; } th,td { border:1px solid var(--line); padding:5px 7px; text-align:left; vertical-align:top; }
+  th { background:#f1f4f8; } .src { color:var(--mute); font-size:12px; }
+  .state { padding:14px; border-radius:8px; margin-top:8px; } .state.err { background:#fdecea; border:1px solid #f5c6c2; } .state.load { background:#eef3fb; }
+  .res { border-top:1px solid var(--line); margin-top:12px; padding-top:12px; }
+  details { margin-top:8px; } summary { cursor:pointer; color:var(--blue); }
+  .foot { color:var(--mute); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Project Sankalp pilot</h1>
+  <p>Read only. The pilot recommends; a named person decides. Every number shows its file and row, or its policy clause.</p>
+</header>
+<main>
+  <section class="card">
+    <div class="tabs" id="tabs"></div>
+    <div class="hint" id="hint"></div>
+    <div id="inputArea"></div>
+    <div class="samples" id="samples"></div>
+    <button class="go" id="go">Check</button>
+    <span class="hint" id="mode"></span>
+  </section>
+  <section class="card" id="out"><span class="hint">The result appears here: the decision first, then the evidence.</span></section>
+</main>
+<script>
+// ---- the four screen tasks (route_task): the button sets the task --------------------------------------------------
+const TASKS = {
+  claim:  {label:"Check a claim", screen:"/claims", hint:"Paste a stockist email, or type an email id (EML-022) or a claim number (CLM-2607-02627).", filters:[]},
+  track:  {label:"Track claims", screen:"/claims", hint:"Credit-note age and late claims from the register. Late is shown for information; it never blocks a claim.", filters:[["stockist_code","Stockist (optional)"],["cnf_code","C&F (optional)"]]},
+  stock:  {label:"Review stock", screen:"/stock", hint:"Stock position, allocation, expiry warning and dispatch checks. Leave the filters empty for the top items, or filter to one record.", filters:[["cnf_code","C&F, e.g. CF-E01"],["sku_code","SKU, e.g. PFL1507"],["batch_no","Batch"],["invoice_no","Invoice"],["stockist_code","Stockist"]]},
+  scheme: {label:"Scheme checks", screen:"/stock", hint:"Scheme-line warnings (minimum order, stockist cover, 3% free-goods cap). Warn only; never blocks an order.", filters:[["stockist_code","Stockist"],["sku_code","SKU"],["invoice_no","Invoice"]]}
+};
+let task = "claim", samples = [];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
+
+function drawTabs() {            // one button per task
+  $("tabs").innerHTML = Object.entries(TASKS).map(([k,v]) => `<button class="tab ${k===task?"on":""}" data-k="${k}">${v.label}</button>`).join("");
+  document.querySelectorAll(".tab").forEach(b => b.onclick = () => { task = b.dataset.k; drawTabs(); drawInput(); });
+}
+function drawInput() {           // the input box (claims) and optional filters (the other tasks)
+  const t = TASKS[task]; $("hint").textContent = t.hint;
+  let h = task === "claim" ? `<textarea id="raw" placeholder="Paste the email text here, or EML-022, or CLM-2607-02627"></textarea>` : "";
+  if (t.filters.length) h += `<div class="row">` + t.filters.map(([k,l]) => `<input data-f="${k}" placeholder="${l}">`).join("") + `</div>`;
+  $("inputArea").innerHTML = h;
+  $("samples").innerHTML = samples.filter(s => s.task === task).map(s => `<span class="chip" title="${esc(s.why)}" data-id="${s.id}">${s.id}: ${esc(s.expected)}</span>`).join("");
+  document.querySelectorAll(".chip").forEach(c => c.onclick = () => loadSample(c.dataset.id));
+}
+function loadSample(id) {
+  const s = samples.find(x => x.id === id); if (!s) return;
+  if ($("raw")) $("raw").value = s.input;
+  document.querySelectorAll("[data-f]").forEach(i => i.value = (s.params || {})[i.dataset.f] || "");
+}
+
+// ---- run ---------------------------------------------------------------------------------------------------------
+async function go() {
+  const params = {}; document.querySelectorAll("[data-f]").forEach(i => { if (i.value.trim()) params[i.dataset.f] = i.value.trim(); });
+  const input = $("raw") ? $("raw").value : "";
+  if (task === "claim" && !input.trim()) { $("out").innerHTML = `<div class="state err">Paste an email, an email id or a claim number first.</div>`; return; }
+  $("go").disabled = true; $("out").innerHTML = `<div class="state load">Checking… (loading data and running the rules)</div>`;       // state: loading
+  try {
+    const r = await fetch("/api/run", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({task, input, params})});
+    const j = await r.json();
+    if (!r.ok || j.error) { $("out").innerHTML = `<div class="state err"><b>Error.</b> ${esc(j.error || r.statusText)}</div>`; }   // state: error
+    else render(j);
+  } catch (e) { $("out").innerHTML = `<div class="state err"><b>Error.</b> The server could not be reached. Nothing was changed.</div>`; }
+  $("go").disabled = false;
+}
+
+// ---- show the result: DECISION FIRST, then explanation, owner, evidence ------------------------------------------------
+function evTable(rows) {
+  if (!rows || !rows.length) return "";
+  return `<table><tr><th>Fact</th><th>Value</th><th>Source (file and row, or clause)</th></tr>` +
+    rows.map(e => `<tr><td>${esc(e.fact)}</td><td>${esc(e.value)}</td><td class="src">${esc(e.source)}</td></tr>`).join("") + `</table>`;
+}
+function genericTable(title, rows) {
+  if (!rows || !rows.length) return "";
+  const cols = Object.keys(rows[0]).filter(k => typeof rows[0][k] !== "object");
+  return `<details><summary>${esc(title)} (${rows.length} shown)</summary><div style="overflow:auto"><table><tr>${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr>` +
+    rows.map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join("")}</tr>`).join("") + `</table></div></details>`;
+}
+function render(j) {
+  let h = `<div><span class="badge ${esc(String(j.headline).split(" ")[0])}">${esc(String(j.headline).replace(/_/g," "))}</span> <span class="hint">task: ${esc(j.task)} · as of ${esc(j.as_of)}</span></div>`;
+  h += `<div class="hint">Owner: ${esc(j.owner || "")}</div>`;
+  if (j.input_meta && j.input_meta.injection_suspected) h += `<div class="state err">Instruction-like text was found in the input and <b>ignored</b>. It is treated as data and cannot change any check.</div>`;
+  if (j.summary && Object.keys(j.summary).length) h += `<details open><summary>Headline numbers</summary><table>` + Object.entries(j.summary).map(([k,v]) => `<tr><th>${esc(k.replace(/_/g," "))}</th><td>${esc(v)}</td></tr>`).join("") + `</table></details>`;
+  (j.results || []).forEach(r => {
+    const flags = (r.flags || []).length ? `<div class="hint">Flags: ${esc(r.flags.join(", "))}</div>` : "";
+    const title = r.line ? `Claim line ${r.line}` : esc(r.id || "");
+    h += `<div class="res"><span class="badge ${esc(r.decision)}">${esc(String(r.decision).replace(/_/g," "))}</span> <b>${title}</b>
+      <p>${esc(r.reason)}</p>
+      <p>${esc(r.explanation)} <span class="src">(explained by ${esc(r.explanation_source || "")})</span></p>${flags}
+      ${r.value_inr ? `<div class="hint">Claim value at PTS: INR ${Number(r.value_inr).toLocaleString("en-IN")}</div>` : ""}
+      ${r.age && r.age.days != null ? `<div class="hint">Credit-note age: ${r.age.days} days${r.age.late ? " (late: shown for information only, never a flag)" : ""}</div>` : ""}
+      <details open><summary>Evidence</summary>${evTable(r.evidence)}</details>
+      ${r.rule_results ? `<details><summary>Rule results</summary><table><tr><th>Rule</th><th>Passed</th><th>Detail</th></tr>` + r.rule_results.map(x => `<tr><td>${esc(x.rule)}</td><td>${x.passed ? "yes" : "no"}</td><td>${esc(x.detail)}</td></tr>`).join("") + `</table></details>` : ""}</div>`;
+  });
+  if (!(j.results || []).length) h += `<div class="state err">Nothing to show. No record was found, and nothing is guessed.</div>`;   // state: not found
+  Object.entries(j.tables || {}).forEach(([k, v]) => { h += genericTable(k.replace(/_/g, " "), v); });
+  h += `<details><summary>Decision log (${(j.decision_log||[]).length} steps)</summary><ol>` + (j.decision_log || []).map(x => `<li>${esc(x)}</li>`).join("") + `</ol></details>`;
+  const u = j.usage || {}; h += `<p class="foot">Model: ${esc(u.mode)} · calls ${u.calls} · tokens in ${u.input_tokens} / out ${u.output_tokens}${u.cost_inr != null ? " · INR " + u.cost_inr : ""}. ${esc(j.pilot_note || "")}</p>`;
+  $("out").innerHTML = h;
+}
+
+// ---- start ---------------------------------------------------------------------------------------------------------
+$("go").onclick = go;
+fetch("/api/health").then(r => r.json()).then(h => $("mode").textContent = "Model reader: " + h.llm_mode).catch(() => $("mode").textContent = "API not reachable");
+fetch("/api/samples").then(r => r.json()).then(j => { samples = j.samples; drawInput(); }).catch(() => {});
+drawTabs(); drawInput();
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+"""test_config.py - every policy number is in config.py with the value the Final Agent Design table gives (and nowhere else)."""
+from datetime import date
+
+from sankalp import config as C
+
+
+def test_policy_numbers_match_the_design_table():
+    assert (C.NE_WINDOW_DAYS, C.EXPIRED_WINDOW_DAYS, C.OLD_EXPIRED_WINDOW_DAYS) == (90, 90, 180)
+    assert C.OLD_LIMIT_UNTIL == date(2024, 4, 1) and C.NO_INVOICE_ROUTE_FROM == date(2025, 4, 1)
+    assert (C.TRANSIT_CLAIM_DAYS, C.CREDIT_NOTE_DAYS, C.VERIFY_WORKING_DAYS, C.CNF_VERIFY_TARGET) == (7, 30, 10, 0.95)
+    assert (C.MIN_RSL, C.BLOCK_DAYS, C.EARLY_WARNING_RSL) == (0.60, 60, 0.70)
+    assert (C.EXCESS_COVER_MONTHS, C.TOP_UP_MONTHS, C.MAX_SHIPMENT_MONTHS) == (2.0, 2, 1.2)
+    assert (C.CDC_RETURN_TRANSIT_DAYS, C.CDC_RETURN_MIN_VALUE_INR, C.SHARE_SMOOTHING_MONTHS) == (14, 500000, 6)
+    assert (C.SCHEME_MIN_ORDER_MULTIPLE, C.SCHEME_LOOKBACK_MONTHS, C.STOCKIST_STOCK_CAP_MONTHS, C.FREE_GOODS_CAP) == (1.5, 3, 2.5, 0.03)
+    assert C.DAYS_PER_MONTH == 30.4 and C.MAX_EXPLANATION_RETRIES == 1
+
+
+def test_top_n_explained_is_set_and_logged():
+    assert isinstance(C.TOP_N_EXPLAINED, int) and C.TOP_N_EXPLAINED > 0          # the number is an assumption: see docs/decision_log.md
+
+
+def test_four_tasks_and_owners():
+    assert C.TASKS == ("claim", "track", "stock", "scheme")
+    assert all(t in C.OWNERS for t in C.TASKS)

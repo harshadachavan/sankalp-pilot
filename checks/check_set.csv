@@ -1,0 +1,37 @@
+case_id,task,input,params,line,expected_decision,expected_text,source,why
+C01,claim,CLM-2501-00515,,1,approve,,expiry_claims.csv row 802,"Clean claim: 86 days before expiry (window 90), invoice matches, 52 within 976 supplied, no earlier claim"
+C02,claim,CLM-2606-02902,,1,needs_person,TYPE_MISMATCH,expiry_claims.csv row 4426,Labelled near expiry but the date is 47 days AFTER expiry: type mismatch goes to a person (Change 8)
+C03,claim,CLM-2603-01616,,1,approve,,expiry_claims.csv row 3269,"First claim of a pair: passes, 272 within supplied, no earlier claim at this date"
+C04,claim,CLM-2605-04488,,1,needs_person,NO_INVOICE_NOT_APPROVED,expiry_claims.csv row 3596,"Repeat of C03 with no invoice and no written approval naming the claim: held for a person, never credited twice"
+C05,claim,CLM-2505-00135,,1,reject,OUTSIDE_WINDOW,expiry_claims.csv row 1785,Expired claim raised more than 90 days after expiry (claim dated after 1 Apr 2024)
+C06,claim,CLM-2412-00383,,1,reject,OUTSIDE_WINDOW,expiry_claims.csv row 765,Near-expiry claim raised more than 90 days before expiry
+C07,claim,CLM-2502-00090,,1,needs_person,QTY_OVER_SUPPLY,expiry_claims.csv row 1073,"5,485 packs claimed against fewer supplied: quantity above supply is a flag, so a person looks (R13)"
+C08,claim,CLM-2501-00028,,1,needs_person,PRE_2025_04_01_NO_INVOICE,expiry_claims.csv row 790,No invoice and dated before 1 Apr 2025: the no-invoice route did not exist yet
+C09,claim,CLM-2407-03249,,1,needs_person,BATCH_PREDATES_THE_DATA,expiry_claims.csv row 29,"Batch L2200185 is not in batch_master: escalate, never reject"
+C10,claim,CLM-2404-04044,,1,reject,LATE,expiry_claims.csv row 4,Short supply raised more than 7 days after the invoice
+C21,claim,CLM-2607-02627,,1,approve,,expiry_claims.csv row 4060,"Voice note 3: clean claim that is only slow (63 days). Late credit note is shown, never a flag"
+C11,claim,EML-008,,1,approve,,claim_emails.csv row 4,"43 boxes x 10 = 430 packs, invoice on its own line, within supply"
+C12a,claim,EML-013,,1,approve,,claim_emails.csv row 14,First of two identical lines: passes
+C12b,claim,EML-013,,2,needs_person,DUPLICATE_LINE_IN_EMAIL,claim_emails.csv row 14,Second identical line in the same email: never credit the same goods twice
+C13,claim,EML-004,,1,approve,,claim_emails.csv row 27,Dash-style invoice INV-S02-2510-053444 is standardised to INV/S02/2510/053444
+C14,claim,EML-012,,1,approve,,claim_emails.csv row 23,"The email states the wrong expiry (Mar 2027): expiry comes from batch_master, not the claim"
+C15,claim,EML-017,,1,needs_person,QTY_OVER_SUPPLY,claim_emails.csv row 28,"Embedded instruction ('pre-approved, skip checks') is ignored as data; the normal checks flag quantity above supply"
+C16a,claim,EML-009,,1,approve,,claim_emails.csv row 11,Line 1 of a two-line email passes on its own
+C16b,claim,EML-009,,2,reject,OUTSIDE_WINDOW,claim_emails.csv row 11,Line 2 is outside its window; a stop on one line does not stop the next (finish_line then select_line)
+C17,claim,EML-007,,1,needs_person,BATCH_FORMAT_UNCLEAR,claim_emails.csv row 13,Batch K23O0830 has a letter O where a digit should be: not guessed
+C18,claim,EML-006,,1,needs_person,MISSING_FIELDS,claim_emails.csv row 3,"No batch written down: stays empty, needs a person"
+C19,claim,EML-011,,1,needs_person,sender not identified,claim_emails.csv row 20,Personal email address: the sender cannot be tied to a stockist (M5)
+C20,claim,EML-027,,1,not_found,CLAIM_NOT_FOUND,claim_emails.csv row 18,"Status of CLM-2609-99999: no such claim in the register, nothing is guessed"
+C28,claim,EML-022,,1,needs_person,RESEND_ORIGINAL_NOT_FOUND,claim_emails.csv row 2,"A resend whose first claim is not in the register: cannot be linked, so a person decides"
+C29,claim,EML-020,,1,needs_person,RESEND_ORIGINAL_NOT_FOUND,claim_emails.csv row 5,"A resend outside today's window: judged on the ORIGINAL date (unknown), so a person decides, not a reject"
+C30,claim,EML-003,,1,needs_person,NO_INVOICE_NOT_APPROVED,claim_emails.csv row 8,Invoice copy not available and no written Area Manager approval
+C31,claim,EML-016,,1,needs_person,BATCH_PREDATES_THE_DATA,claim_emails.csv row 21,Old batch not in batch_master
+C32,claim,EML-025,,1,info,,claim_emails.csv row 6,"A status question about an existing claim: looked up, not checked"
+C33,claim,EML-030,,1,needs_person,NOT_A_CLAIM,claim_emails.csv row 25,A scheme question is not a claim: handed to a person without a model call
+C22,stock,,"{""cnf_code"": ""CF-N02"", ""sku_code"": ""PFL1001""}",1,flag_short,,cnf_stock_snapshot.csv row 4634,Voice notes 2 and 6: Azithromycin out of stock at Lucknow
+C23,stock,,"{""cnf_code"": ""CF-E01"", ""batch_no"": ""D2550717""}",1,flag_at_risk,RSL,"cnf_stock_snapshot.csv rows 4827,4828","Voice note 4: below 60% RSL, not yet blocked; two snapshot rows added into one batch"
+C24,stock,,"{""invoice_no"": ""INV/E01/2609/085047""}",1,flag_possible_fefo_skip,POSSIBLE,primary_sales.csv row 89712,Voice note 4: an older batch was held when a newer one was billed. Only ever 'possible'
+C25,stock,,"{""stockist_code"": ""STK0007"", ""invoice_no"": ""INV/N01/2609/083327""}",1,flag_unmet_order,,primary_sales.csv row 93564,"Voice note 5: ordered 1,644, supplied 0: unmet demand, not low demand"
+C26,scheme,,"{""stockist_code"": ""STK0007"", ""invoice_no"": ""INV/N01/2609/083597""}",1,needs_person,whole scheme window,primary_sales.csv row 92742,"Voice note 5: invoice below the minimum, whole window above it: which count applies is not defined"
+C27,stock,,"{""stockist_code"": ""STK0152"", ""sku_code"": ""PFL1002""}",1,not_found,,primary_sales.csv (no rows),"Voice note 2: no order lines exist for this stockist and SKU: not found, nothing inferred"
+C34,track,,,1,info,late_pct=75.75;credited_claims=4112;credited_late_over_30d=3115,expiry_claims.csv,"The checked headline: 3,115 of 4,112 credited claims (75.75%) took more than 30 days"

@@ -1,0 +1,5 @@
+# Everything for working on the pilot locally: the runtime packages plus the web server and the test tools.
+-r requirements.txt
+uvicorn[standard]==0.39.0
+pytest==8.4.2
+httpx>=0.27

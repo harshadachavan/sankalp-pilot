@@ -1,0 +1,79 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	intake(intake)
+	extract_fields(extract_fields)
+	clean_and_lookup(clean_and_lookup)
+	status_lookup(status_lookup)
+	not_a_claim(not_a_claim)
+	select_line(select_line)
+	eligibility_checks(eligibility_checks)
+	proof_checks(proof_checks)
+	value_claim(value_claim)
+	attach_supply(attach_supply)
+	finish_line(finish_line)
+	load_register(load_register)
+	age_days(age_days)
+	verification_age(verification_age)
+	prepare_data(prepare_data)
+	stock_position(stock_position)
+	allocation_review(allocation_review)
+	expiry_checks(expiry_checks)
+	dispatch_checks(dispatch_checks)
+	save_stock_results(save_stock_results)
+	load_scheme_lines(load_scheme_lines)
+	minimum_order(minimum_order)
+	scheme_checks(scheme_checks)
+	draft_explanation(draft_explanation)
+	verify_numbers(verify_numbers)
+	compose_output(compose_output)
+	error_end(error_end)
+	__end__([<p>__end__</p>]):::last
+	__start__ -.-> error_end;
+	__start__ -.-> intake;
+	__start__ -.-> load_register;
+	__start__ -.-> load_scheme_lines;
+	__start__ -.-> prepare_data;
+	age_days --> verification_age;
+	allocation_review --> expiry_checks;
+	attach_supply --> finish_line;
+	clean_and_lookup -.-> draft_explanation;
+	clean_and_lookup -.-> select_line;
+	dispatch_checks --> save_stock_results;
+	draft_explanation --> verify_numbers;
+	eligibility_checks -.-> finish_line;
+	eligibility_checks -.-> proof_checks;
+	expiry_checks --> dispatch_checks;
+	extract_fields --> clean_and_lookup;
+	finish_line -.-> draft_explanation;
+	finish_line -.-> select_line;
+	intake -.-> clean_and_lookup;
+	intake -.-> error_end;
+	intake -.-> extract_fields;
+	intake -.-> not_a_claim;
+	intake -.-> status_lookup;
+	load_register --> age_days;
+	load_scheme_lines --> minimum_order;
+	minimum_order --> scheme_checks;
+	not_a_claim --> draft_explanation;
+	prepare_data --> stock_position;
+	proof_checks -.-> finish_line;
+	proof_checks -.-> value_claim;
+	save_stock_results --> draft_explanation;
+	scheme_checks --> draft_explanation;
+	select_line --> eligibility_checks;
+	status_lookup --> draft_explanation;
+	stock_position --> allocation_review;
+	value_claim --> attach_supply;
+	verification_age --> draft_explanation;
+	verify_numbers -.-> compose_output;
+	verify_numbers -.-> draft_explanation;
+	compose_output --> __end__;
+	error_end --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc

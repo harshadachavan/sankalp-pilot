@@ -1,0 +1,10 @@
+# Files that are not needed at run time (keeps the deploy small)
+tests/
+docs/
+scripts/
+.venv/
+__pycache__/
+*.pyc
+.env
+cleaned_data/*_with_flags.csv
+checks/last_results.csv

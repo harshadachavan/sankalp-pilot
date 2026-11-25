@@ -1,0 +1,79 @@
+"""api/index.py - the web API (FastAPI). This one file is what Vercel runs as a serverless function.
+
+Routes
+  GET  /api/health   -> is the app alive? (the panel and Vercel uptime checks call this)
+  GET  /api/samples  -> ready-made example inputs for the screen (from checks/check_set.csv)
+  POST /api/run      -> run ONE request through the LangGraph workflow and return the result
+
+The page itself (public/index.html) is served by Vercel as a static file. Locally, `uvicorn api.index:app` also serves it.
+The API key is read from the environment (OPENROUTER_API_KEY) and is never in the code. No key = the offline reader/explainer runs.
+"""
+from __future__ import annotations
+
+import csv
+import json
+import os
+import sys
+import traceback
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+# make `import sankalp` work whether this runs locally (repo root) or on Vercel
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from fastapi import FastAPI                      # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
+from pydantic import BaseModel                   # noqa: E402
+
+from sankalp import config as C                  # noqa: E402
+from sankalp.graph import run                    # noqa: E402
+from sankalp.llm import model_available         # noqa: E402
+
+app = FastAPI(title="Project Sankalp pilot", version="1.0",
+              description="One LangGraph workflow: claims, tracking, stock and scheme checks. Read only. A named person decides.")
+
+
+class RunRequest(BaseModel):
+    """What the screen sends: the task (screen button), the pasted text or id, and optional filters."""
+    task: str                                  # claim | track | stock | scheme
+    input: str = ""                            # pasted email text, EML-id, claim number or JSON register row
+    params: Optional[Dict[str, Any]] = None    # filters: cnf_code, sku_code, batch_no, invoice_no, stockist_code, received_date ...
+
+
+@app.get("/api/health")
+def health() -> Dict[str, Any]:
+    """Liveness check. Also says whether an OpenRouter key is set (never the key itself)."""
+    return {"status": "ok", "llm_mode": "model" if model_available() else "offline", "model": C.MODEL_NAME if model_available() else None,
+            "as_of": C.AS_OF_DATE.isoformat(), "tasks": list(C.TASKS), "read_only": True}
+
+
+@app.get("/api/samples")
+def samples() -> Dict[str, Any]:
+    """Example inputs for the screen: one click loads a real record (typical, awkward, needs-a-person)."""
+    path = ROOT / "checks" / "check_set.csv"
+    out = []
+    if path.exists():
+        with open(path, newline="") as f:
+            for r in csv.DictReader(f):
+                out.append({"id": r["case_id"], "task": r["task"], "input": r["input"], "params": json.loads(r["params"]) if r["params"] else {},
+                            "line": r["line"], "expected": r["expected_decision"], "why": r["why"], "source": r["source"]})
+    return {"samples": out}
+
+
+@app.post("/api/run")
+def run_request(req: RunRequest):
+    """Run one request. A plain error message (never a stack trace, never a guess) is returned if something goes wrong."""
+    if req.task not in C.TASKS:
+        return JSONResponse(status_code=400, content={"error": "Unknown task '%s'. Use one of: %s." % (req.task, ", ".join(C.TASKS))})
+    try:
+        return run(req.task, req.input, req.params or {})
+    except Exception as exc:  # keep the screen usable; log the detail on the server
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"error": "The check could not finish (%s). Nothing was changed; try again or ask a person." % type(exc).__name__})
+
+
+@app.get("/")
+def home():
+    """Local use only: on Vercel the static page in /public is served before this route is reached."""
+    return FileResponse(ROOT / "public" / "index.html")
