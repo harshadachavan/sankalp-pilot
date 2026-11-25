@@ -36,11 +36,16 @@ app = FastAPI(title="Project Sankalp pilot", version="1.0",
 
 @app.middleware("http")
 async def normalise_path(request: Request, call_next):
-    """Vercel can hand the function the path as '/api/index/...' or '/api/index' (the rewrite target). Strip that so the
-    normal routes below match. Locally the path is already right and nothing changes."""
-    path = request.scope.get("path", "")
+    """Vercel hands the function the REWRITE TARGET ('/api/index'), not the address the browser asked for.
+    vercel.json therefore passes the original path in the query string (?__p=health). Put it back here so the
+    normal routes match. Locally the path is already right and nothing changes."""
+    scope = request.scope
+    path = scope.get("path", "")
     if path.startswith("/api/index"):
-        request.scope["path"] = path[len("/api/index"):] or "/"
+        pairs = [kv for kv in scope.get("query_string", b"").decode().split("&") if kv]
+        original = next((kv[len("__p="):] for kv in pairs if kv.startswith("__p=")), None)
+        scope["query_string"] = "&".join(kv for kv in pairs if not kv.startswith("__p=")).encode()
+        scope["path"] = ("/api/" + original.lstrip("/")) if original else (path[len("/api/index"):] or "/")
     return await call_next(request)
 
 
