@@ -22,7 +22,7 @@ from typing import Any, Dict, Optional
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from fastapi import FastAPI                      # noqa: E402
+from fastapi import FastAPI, Request             # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from pydantic import BaseModel                   # noqa: E402
 
@@ -34,6 +34,23 @@ app = FastAPI(title="Project Sankalp pilot", version="1.0",
               description="One LangGraph workflow: claims, tracking, stock and scheme checks. Read only. A named person decides.")
 
 
+@app.middleware("http")
+async def normalise_path(request: Request, call_next):
+    """Vercel can hand the function the path as '/api/index/...' or '/api/index' (the rewrite target). Strip that so the
+    normal routes below match. Locally the path is already right and nothing changes."""
+    path = request.scope.get("path", "")
+    if path.startswith("/api/index"):
+        request.scope["path"] = path[len("/api/index"):] or "/"
+    return await call_next(request)
+
+
+@app.exception_handler(404)
+async def not_found(request: Request, exc):
+    """A 404 that says which path the server saw, so a deploy problem can be diagnosed from the browser."""
+    return JSONResponse(status_code=404, content={"detail": "Not Found", "path_seen": request.scope.get("path"),
+                                                   "try": ["/api/health", "/api/samples", "/"]})
+
+
 class RunRequest(BaseModel):
     """What the screen sends: the task (screen button), the pasted text or id, and optional filters."""
     task: str                                  # claim | track | stock | scheme
@@ -42,6 +59,7 @@ class RunRequest(BaseModel):
 
 
 @app.get("/api/health")
+@app.get("/health")
 def health() -> Dict[str, Any]:
     """Liveness check. Also says whether an OpenRouter key is set (never the key itself)."""
     return {"status": "ok", "llm_mode": "model" if model_available() else "offline", "model": C.MODEL_NAME if model_available() else None,
@@ -49,6 +67,7 @@ def health() -> Dict[str, Any]:
 
 
 @app.get("/api/samples")
+@app.get("/samples")
 def samples() -> Dict[str, Any]:
     """Example inputs for the screen: one click loads a real record (typical, awkward, needs-a-person)."""
     path = ROOT / "checks" / "check_set.csv"
@@ -62,6 +81,7 @@ def samples() -> Dict[str, Any]:
 
 
 @app.post("/api/run")
+@app.post("/run")
 def run_request(req: RunRequest):
     """Run one request. A plain error message (never a stack trace, never a guess) is returned if something goes wrong."""
     if req.task not in C.TASKS:
