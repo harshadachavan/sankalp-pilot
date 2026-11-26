@@ -303,7 +303,7 @@ def eligibility_checks(state: SankalpState) -> Dict[str, Any]:
                 "stop": _stop("reject", "SALEABLE_RETURN: only non-saleable (near expiry, expired, breakage) returns are accepted (R1, Doc 2 5.1)", "C2.1")}
     if stated == R.PRICE_DROP:
         return {"evidence": evd, "flags": flags, "rule_results": rr + [{"rule": "C2.1", "passed": False, "detail": "price drop"}],
-                "stop": _stop("separate_route", "PRICE_DROP: valid but handled on its own route (30 days with a batch-wise stock statement, R21)", "C2.1")}
+                "stop": _stop("separate_route", "PRICE_DROP: valid but handled on its own route (%d days with a batch-wise stock statement, R21)" % C.PRICE_DROP_DAYS, "C2.1")}
     rr.append({"rule": "C2.1", "passed": True, "detail": "claim type %s" % (stated or "not stated: dates decide")})
 
     # C2.1a - invoice: found / blank / quoted but not found

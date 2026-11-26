@@ -22,3 +22,18 @@ def test_top_n_explained_is_set_and_logged():
 def test_four_tasks_and_owners():
     assert C.TASKS == ("claim", "track", "stock", "scheme")
     assert all(t in C.OWNERS for t in C.TASKS)
+
+
+def test_client_facts_and_dates_live_in_config():
+    assert C.PRICE_DROP_DAYS == 30 and C.HOOGHLY_CNF == "CF-E01"
+    assert (C.ALLOCATION_BASE_FROM, C.ALLOCATION_BASE_TO) == (date(2024, 4, 1), date(2025, 3, 31))
+    assert C.MONTHLY_SNAPSHOTS_FROM == date(2026, 4, 30)
+
+
+def test_stock_window_follows_its_own_setting(monkeypatch):
+    """The stock branch must read DISPATCH_LOOKBACK_MONTHS (it used to read the scheme setting by mistake)."""
+    import pandas as pd
+    from sankalp import nodes_stock
+    monkeypatch.setattr(C, "DISPATCH_LOOKBACK_MONTHS", 6)
+    monkeypatch.setattr(C, "SCHEME_LOOKBACK_MONTHS", 3)
+    assert nodes_stock._window_start() == pd.Timestamp("2026-04-01")

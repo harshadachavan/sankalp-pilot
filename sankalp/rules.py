@@ -161,7 +161,7 @@ def evaluate_type_label_c30_c32(claimed_type: str, date_inferred_type: str, days
     """Compat with the supplied tests (Change 8)."""
     if claimed_type == date_inferred_type:
         return {"decision": "CONTINUE", "flag": None}
-    if abs(days_diff_from_expiry) <= 90:
+    if abs(days_diff_from_expiry) <= C.NE_WINDOW_DAYS:          # the flag name keeps "90D" because the supplied test pack expects it
         return {"decision": "NEEDS_PERSON", "flag": "TYPE_MISMATCH_WITHIN_90D"}
     return {"decision": "RECOMMEND_REJECT", "flag": "OUTSIDE_90D_WINDOW"}
 

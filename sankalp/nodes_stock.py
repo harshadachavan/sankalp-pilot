@@ -22,8 +22,8 @@ SNAP, SALES = "cnf_stock_snapshot.csv", "primary_sales.csv"
 
 
 def _window_start() -> pd.Timestamp:
-    """First day of the 3-month window that ends at AS_OF_DATE (Jul 1 for an as-of of 30 Sep)."""
-    return (pd.Timestamp(C.AS_OF_DATE).to_period("M") - (C.SCHEME_LOOKBACK_MONTHS - 1)).to_timestamp()
+    """First day of the DISPATCH_LOOKBACK_MONTHS window that ends at AS_OF_DATE (Jul 1 for 3 months to 30 Sep)."""
+    return (pd.Timestamp(C.AS_OF_DATE).to_period("M") - (C.DISPATCH_LOOKBACK_MONTHS - 1)).to_timestamp()
 
 
 # ------------------------------------------------------------------------------------------------
@@ -44,7 +44,7 @@ def prepare_data(state: SankalpState) -> Dict[str, Any]:
     cur["value_inr"] = cur["qty_on_hand_packs"] * cur["pts"]
     start, end = _window_start(), pd.Timestamp(C.AS_OF_DATE)
     s = d.sales[(d.sales["invoice_date"] >= start) & (d.sales["invoice_date"] <= end)]
-    months = C.SCHEME_LOOKBACK_MONTHS
+    months = C.DISPATCH_LOOKBACK_MONTHS
     normal = s[s["scheme_code"].isna()].groupby(["cnf_code", "sku_code"])["invoiced_qty"].sum().div(months).rename("outward_m")
     # unmet orders: ordered once per invoice line; a repeated identical order (same stockist, SKU, quantity) counts ONCE
     lines = s.groupby(["invoice_no", "stockist_code", "cnf_code", "sku_code"]).agg(ordered=("ordered_qty", "first"), paid=("invoiced_qty", "sum")).reset_index()
@@ -97,11 +97,11 @@ def allocation_review(state: SankalpState) -> Dict[str, Any]:
     sd = state["stock_df"]
     pos, cur = sd["pos"], sd["cur"]
     sales = d.sales
-    fy25 = sales[(sales["invoice_date"] >= "2024-04-01") & (sales["invoice_date"] <= "2025-03-31")]
+    fy25 = sales[(sales["invoice_date"] >= pd.Timestamp(C.ALLOCATION_BASE_FROM)) & (sales["invoice_date"] <= pd.Timestamp(C.ALLOCATION_BASE_TO))]
     disp = fy25.assign(p=fy25["invoiced_qty"] + fy25["free_qty"]).groupby(["cnf_code", "sku_code"])["p"].sum()
     share_fy25 = (disp / disp.groupby(level="sku_code").transform("sum")).rename("share_fy25")
     # quarter reset: the 6 months BEFORE the current quarter, ordered packs counted once per invoice line
-    q_start = (pd.Timestamp(C.AS_OF_DATE).to_period("M") - 2).to_timestamp()   # first day of the current quarter (1 Jul)
+    q_start = pd.Timestamp(C.AS_OF_DATE).to_period("Q").start_time            # first day of the current quarter (1 Jul)
     w_start = q_start - pd.DateOffset(months=C.SHARE_SMOOTHING_MONTHS)
     win = sales[(sales["invoice_date"] >= w_start) & (sales["invoice_date"] < q_start)]
     ordered = win.groupby(["invoice_no", "cnf_code", "sku_code"])["ordered_qty"].first().reset_index().groupby(["cnf_code", "sku_code"])["ordered_qty"].sum()
@@ -203,7 +203,7 @@ def dispatch_checks(state: SankalpState) -> Dict[str, Any]:
     s["dte"] = (s["expiry_date"] - s["invoice_date"]).dt.days
     s["rsl"] = s["dte"] / s["life"]
     # held earliest-expiry batch at the latest snapshot BEFORE each invoice (monthly snapshots only, from Apr 2026)
-    snap = d.snapshot[(d.snapshot["qty_on_hand_packs"] > 0) & d.snapshot["batch_no"].notna() & (d.snapshot["snapshot_date"] >= "2026-04-30")]
+    snap = d.snapshot[(d.snapshot["qty_on_hand_packs"] > 0) & d.snapshot["batch_no"].notna() & (d.snapshot["snapshot_date"] >= pd.Timestamp(C.MONTHLY_SNAPSHOTS_FROM))]
     idx = snap.groupby(["snapshot_date", "cnf_code", "sku_code"])["expiry_date"].idxmin()
     held = snap.loc[idx, ["snapshot_date", "cnf_code", "sku_code", "batch_no", "expiry_date", "qty_on_hand_packs", "source_row"]]
     held.columns = ["snap_date", "cnf_code", "sku_code", "held_batch", "held_exp", "held_qty", "held_row"]
@@ -220,7 +220,7 @@ def dispatch_checks(state: SankalpState) -> Dict[str, Any]:
         if r.rsl < C.MIN_RSL:
             kinds.append("SHORT_SHELF_LIFE_AT_BILLING")
         if r.dte < C.BLOCK_DAYS:
-            kinds.append("DISPATCHED_UNDER_60_DAYS")
+            kinds.append("DISPATCHED_UNDER_%d_DAYS" % C.BLOCK_DAYS)
         if r.fefo_skip:
             kinds.append("POSSIBLE_FEFO_SKIP")
         flags.append({"invoice_no": r.invoice_no, "invoice_date": str(r.invoice_date)[:10], "cnf_code": r.cnf_code, "stockist_code": r.stockist_code, "sku_code": r.sku_code,
@@ -230,7 +230,7 @@ def dispatch_checks(state: SankalpState) -> Dict[str, Any]:
                       "held_source": ("%s row %d" % (SNAP, int(r.held_row))) if r.fefo_skip else None})
     # Hooghly manual pick list until WMS Phase 2: oldest expiry first for every SKU with a batch under the early-warning level
     b = sd["batches_on_hand"]
-    e01 = b[(b["cnf_code"] == "CF-E01") & b["life_days"].notna()].copy()
+    e01 = b[(b["cnf_code"] == C.HOOGHLY_CNF) & b["life_days"].notna()].copy()
     e01["rsl"] = e01["days_left"] / e01["life_days"]
     skus = e01[e01["rsl"] < C.EARLY_WARNING_RSL]["sku_code"].unique()
     pick = e01[e01["sku_code"].isin(skus)].sort_values(["sku_code", "expiry_date"])

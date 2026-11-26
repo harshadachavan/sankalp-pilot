@@ -31,7 +31,7 @@ def load_scheme_lines(state: SankalpState) -> Dict[str, Any]:
     for k, v in filt.items():
         s = s[s[k] == v]
     if not filt:
-        s = s[s["invoice_date"] >= (pd.Timestamp(C.AS_OF_DATE).to_period("M") - 2).to_timestamp()]
+        s = s[s["invoice_date"] >= pd.Timestamp(C.AS_OF_DATE).to_period("Q").start_time]     # first day of the current quarter
     return {"scheme_lines": s, "items": [], "retries": 0, "line_results": [], "lines": [],
             "decision_log": ["load_scheme_lines: %d scheme-coded rows loaded (%s)" % (len(s), "filtered" if filt else "current quarter")]}
 
@@ -93,7 +93,7 @@ def scheme_checks(state: SankalpState) -> Dict[str, Any]:
             notes.append("K3: this invoice paid %g is below the minimum %g, but the whole scheme window paid %g is above it. The policy does not say which count applies" % (f["paid"], f["minimum"], f["window_paid"]))
         elif f["k3"] == "below":
             decision = "flag_below_minimum"
-            notes.append("K3: paid %g is below the minimum %g (1.5 x average monthly paid %g)" % (f["paid"], f["minimum"], f["avg_monthly_paid"]))
+            notes.append("K3: paid %g is below the minimum %g (%g x average monthly paid %g)" % (f["paid"], f["minimum"], C.SCHEME_MIN_ORDER_MULTIPLE, f["avg_monthly_paid"]))
         elif f["k3"] == "no_history":
             notes.append("K3: no earlier non-scheme purchases to average, so the minimum cannot be worked out")
         if f["est_cover_months"] is None or f["est_cover_months"] > C.STOCKIST_STOCK_CAP_MONTHS:
@@ -104,14 +104,14 @@ def scheme_checks(state: SankalpState) -> Dict[str, Any]:
         else:
             notes.append("K5 (estimate): %.2f months, within the %.1f-month cap. Secondary sales are not visible, so this is an estimate" % (f["est_cover_months"], C.STOCKIST_STOCK_CAP_MONTHS))
         if not f["in_window"]:
-            notes.append("K2: dated outside the 22nd to month-end window of the quarter's last month (noted only)")
+            notes.append("K2: dated outside the day-%d to month-end window of the quarter's last month (noted only)" % C.SCHEME_WINDOW_FROM_DAY)
         f["decision"], f["notes"] = decision, notes
         if decision != "ok" or state.get("params"):
             items.append({"id": "scheme-%s-%s" % (f["invoice_no"], f["sku_code"]), "kind": "scheme", "decision": decision,
                           "reason": " ".join(notes) + ". Scheme checks warn only and never block an order.",
                           "facts": ["invoice %s" % f["invoice_no"], "stockist %s" % f["stockist_code"], "SKU %s" % f["sku_code"], "scheme %s" % f["scheme_code"],
                                     "paid packs: %g" % f["paid"], "free packs: %g" % f["free"], "minimum: %g" % f["minimum"], "window paid: %g" % f["window_paid"]],
-                          "evidence": [ev("paid packs", f["paid"], f["source"]), ev("free packs", f["free"], f["source"]), ev("minimum order (1.5 x average)", f["minimum"], "config SCHEME_MIN_ORDER_MULTIPLE; " + SALES),
+                          "evidence": [ev("paid packs", f["paid"], f["source"]), ev("free packs", f["free"], f["source"]), ev("minimum order (%g x average)" % C.SCHEME_MIN_ORDER_MULTIPLE, f["minimum"], "config SCHEME_MIN_ORDER_MULTIPLE; " + SALES),
                                        ev("average monthly paid purchases", f["avg_monthly_paid"], SALES), ev("whole-window paid packs", f["window_paid"], SALES)],
                           "owner": C.OWNERS["scheme"], "value_inr": f["value_inr"]})
     # K6 - free goods vs primary sales at PTS, whole portfolio, per quarter (CFO co-sign when above 3%)
