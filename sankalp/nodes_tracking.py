@@ -27,7 +27,7 @@ def load_register(state: SankalpState) -> Dict[str, Any]:
     for key in ("cnf_code", "stockist_code"):
         if p.get(key):
             df = df[df[key] == str(p[key]).upper()]
-    return {"tracking_rows": df, "retries": 0, "line_results": [], "lines": [],
+    return {"tracking_rows": df,
             "decision_log": ["load_register: %d claims loaded from %s" % (len(df), SRC)]}
 
 

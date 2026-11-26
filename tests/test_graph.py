@@ -116,3 +116,12 @@ def test_pasted_register_row_names_its_own_stockist_source():
     ev_rows = run("claim", row)["results"][0]["evidence"]
     stockist = next(e for e in ev_rows if e["fact"] == "stockist")
     assert "mailbox" not in stockist["source"] and stockist["source"] == "pasted register row"
+
+
+def test_pick_mixed_takes_a_few_of_each_kind_before_filling_by_value():
+    from sankalp.nodes_finish import pick_mixed
+    big = [(100 - i, {"id": "a%d" % i, "decision": "flag_a"}) for i in range(10)]   # ten high-value items of one kind
+    small = [(1, {"id": "b0", "decision": "flag_b"})]                               # one low-value item of another kind
+    pinned = [{"id": "k6", "decision": "ok"}]
+    shown = pick_mixed(big + small, 4, pinned=pinned)
+    assert [i["id"] for i in shown] == ["k6", "a0", "b0", "a1"]                    # pinned, 1 per kind (4 // 4), then fill by value

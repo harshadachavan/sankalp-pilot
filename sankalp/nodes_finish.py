@@ -12,7 +12,7 @@ A model reply can never change a decision: decisions are already set by code bef
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 
 import numpy as np
 import pandas as pd
@@ -40,6 +40,21 @@ def jsonable(x: Any) -> Any:
     if isinstance(x, np.bool_):
         return bool(x)
     return x
+
+
+def pick_mixed(pairs: List[tuple], n: int, pinned: Sequence[Dict[str, Any]] = ()) -> List[Dict[str, Any]]:
+    """Choose the stock / scheme items the finish explains. `pairs` are (value, item). `pinned` items come first, then up to
+    n // 4 of each decision kind by value (so the screen is not ten items of one kind), then the rest by value, up to n in all."""
+    ranked = [it for _, it in sorted(pairs, key=lambda p: -p[0])]
+    shown, counts, per_kind = list(pinned), {}, max(1, n // 4)
+    for it in ranked:
+        if len(shown) < n and counts.get(it["decision"], 0) < per_kind:
+            shown.append(it)
+            counts[it["decision"]] = counts.get(it["decision"], 0) + 1
+    for it in ranked:
+        if len(shown) < n and all(it is not s for s in shown):
+            shown.append(it)
+    return shown
 
 
 def _claim_items(line_results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

@@ -16,6 +16,7 @@ import pandas as pd
 from . import config as C
 from . import rules as R
 from .data import ev, get_data
+from .nodes_finish import pick_mixed
 from .state import SankalpState
 
 SALES = "primary_sales.csv"
@@ -32,7 +33,7 @@ def load_scheme_lines(state: SankalpState) -> Dict[str, Any]:
         s = s[s[k] == v]
     if not filt:
         s = s[s["invoice_date"] >= pd.Timestamp(C.AS_OF_DATE).to_period("Q").start_time]     # first day of the current quarter
-    return {"scheme_lines": s, "items": [], "retries": 0, "line_results": [], "lines": [],
+    return {"scheme_lines": s,
             "decision_log": ["load_scheme_lines: %d scheme-coded rows loaded (%s)" % (len(s), "filtered" if filt else "current quarter")]}
 
 
@@ -141,16 +142,8 @@ def scheme_checks(state: SankalpState) -> Dict[str, Any]:
         shown = items
     else:   # the K6 portfolio item first, then a few of each kind (not ten of the same), then the rest by rupee value
         k6 = [i for i in items if i["id"].startswith("scheme-k6")]
-        rest = [i for i in items if not i["id"].startswith("scheme-k6")]
-        per_kind, counts, shown = max(1, C.TOP_N_EXPLAINED // 4), {}, list(k6)
-        for i in rest:
-            if counts.get(i["decision"], 0) < per_kind and len(shown) < C.TOP_N_EXPLAINED:
-                shown.append(i); counts[i["decision"]] = counts.get(i["decision"], 0) + 1
-        for i in rest:
-            if len(shown) >= C.TOP_N_EXPLAINED:
-                break
-            if i not in shown:
-                shown.append(i)
+        rest = [(i.get("value_inr", 0), i) for i in items if not i["id"].startswith("scheme-k6")]
+        shown = pick_mixed(rest, C.TOP_N_EXPLAINED, pinned=k6)
     summary = {"scheme_invoice_lines": len(flags), "needs_person": sum(f["decision"] == "needs_person" for f in flags), "below_minimum": sum(f["decision"] == "flag_below_minimum" for f in flags),
                "stock_warnings": sum(f["decision"] == "warn_stockist_stock" for f in flags), "latest_k6_quarter": latest["quarter"], "latest_k6_pct": latest["pct"], "items_explained": len(shown)}
     return {"items": shown, "summary": summary, "tables": {"k6_by_quarter": order, "scheme_lines": [f for f in flags if f["decision"] != "ok"][:C.TOP_N_ROWS_SHOWN]},
