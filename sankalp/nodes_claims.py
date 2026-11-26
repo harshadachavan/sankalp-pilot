@@ -512,7 +512,7 @@ def finish_line(state: SankalpState) -> Dict[str, Any]:
             age = R.credit_note_age_days(r["claim_date"], r["credit_note_date"], C.AS_OF_DATE)
     result = {"line_no": c.get("line_no", state.get("line_index", 0) + 1), "decision": decision, "reason": reason, "reasons": reasons,
               "flags": flags, "stop": stop, "linked_claim": state.get("linked_claim"), "value_inr": state.get("value_inr"),
-              "claim": {k: v for k, v in c.items() if k not in ("pre_stop",)}, "evidence": state.get("evidence", []),
+              "claim": {k: v for k, v in c.items() if k not in ("pre_stop", "origin")}, "evidence": state.get("evidence", []),
               "rule_results": state.get("rule_results", []), "owner": C.OWNERS["claim"], "age": age}
     return {"line_results": [result], "line_index": state.get("line_index", 0) + 1, **clear_line_fields(),
             **_log("finish_line: line %s -> %s" % (result["line_no"], decision))}

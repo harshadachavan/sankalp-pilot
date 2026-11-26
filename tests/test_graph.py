@@ -133,3 +133,10 @@ def test_no_code_template_fails_its_own_fact_check_on_any_check_set_record():
     outs = [run(c["task"], c["input"], json.loads(c["params"]) if c["params"] else {}) for c in run_checks.load_cases()] + [run(t, "") for t in ("track", "stock", "scheme")]
     failed = [(o["task"], r.get("line") or r.get("id")) for o in outs for r in o.get("results", []) if "failed" in (r.get("explanation_source") or "")]
     assert failed == []
+
+
+def test_a_register_row_looked_up_by_claim_number_cites_its_own_row():
+    r = run("claim", "CLM-2607-02627")["results"][0]
+    stockist = next(e for e in r["evidence"] if e["fact"] == "stockist")
+    assert stockist["source"].startswith("expiry_claims.csv row ") and stockist["source"].split()[-1].isdigit()
+    assert "origin" not in r["claim"] and "pre_stop" not in r["claim"]       # internal tags stay out of the output

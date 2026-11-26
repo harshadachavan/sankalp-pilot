@@ -37,7 +37,7 @@ pip install -r requirements-dev.txt
 ```bash
 python -m pytest -q
 ```
-You should see `61 passed`. This includes the supplied test pack (`tests/test_sankalp_suite.py`) and the whole workflow end to end.
+You should see `68 passed`. This includes the supplied test pack (`tests/test_sankalp_suite.py`) and the whole workflow end to end.
 
 ### 4. Run the check set (the accuracy proof)
 ```bash
@@ -106,7 +106,7 @@ For rupees, also set `SANKALP_IN_PRICE`, `SANKALP_OUT_PRICE` (USD per million to
    Then open `https://<your-url>/` on a phone, press a sample chip and **Check**.
 
 `vercel.json` already tells Vercel to run `api/index.py`, to include the `cleaned_data`, `sankalp` and `checks` folders, and to allow 90 seconds per request.
-`maxDuration` is 90 s: one request makes at most 3 model calls of `MODEL_TIMEOUT_SECONDS` (25 s) each. Keep 3 x the timeout below `maxDuration` (a test checks this).
+`maxDuration` is 90 s (the Hobby plan allows up to 300 s): one request makes at most `MAX_MODEL_CALLS` (3) model calls, and each is cut off after `MODEL_TIMEOUT_SECONDS` (25 s) of wall-clock time. Keep calls x timeout below `maxDuration` (tests check both the numbers and the real call count).
 
 ### Troubleshooting
 | Problem | Fix |
