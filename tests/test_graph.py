@@ -125,3 +125,11 @@ def test_pick_mixed_takes_a_few_of_each_kind_before_filling_by_value():
     pinned = [{"id": "k6", "decision": "ok"}]
     shown = pick_mixed(big + small, 4, pinned=pinned)
     assert [i["id"] for i in shown] == ["k6", "a0", "b0", "a1"]                    # pinned, 1 per kind (4 // 4), then fill by value
+
+
+def test_no_code_template_fails_its_own_fact_check_on_any_check_set_record():
+    """Offline, every text IS the code template. If a template ever broke verify (a fact or a verdict word), the finish would
+    have redrafted and labelled it 'failed the fact check'. Run the whole check set and the default views and look."""
+    outs = [run(c["task"], c["input"], json.loads(c["params"]) if c["params"] else {}) for c in run_checks.load_cases()] + [run(t, "") for t in ("track", "stock", "scheme")]
+    failed = [(o["task"], r.get("line") or r.get("id")) for o in outs for r in o.get("results", []) if "failed" in (r.get("explanation_source") or "")]
+    assert failed == []

@@ -32,18 +32,45 @@ NEEDS_PERSON = {"id": "line-3", "decision": "needs_person", "reason": "NO_INVOIC
                 "facts": [], "evidence": []}
 
 
+REASON_SAYS_APPROVED = {"id": "line-4", "decision": "needs_person", "reason": "The quantity is not approved by the Area Manager.",
+                        "facts": [], "evidence": []}
+REASON_SAYS_REJECTED = {"id": "line-5", "decision": "needs_person",       # the real C09 wording (batch predates the data)
+                        "reason": "BATCH_PREDATES_THE_DATA: batch L2200185 is not in batch_master, so it cannot be checked or rejected",
+                        "facts": ["batch L2200185"], "evidence": []}
+
+
 def test_a_text_that_contradicts_the_decision_is_caught():
     assert "verdict:approve" in violations("Recommend approve: batch K2440124 is fine.", REJECTED)
     assert "verdict:reject" in violations("This claim should be rejected.", NEEDS_PERSON)
     assert "verdict:approve" in violations("It can be approved.", NEEDS_PERSON)
 
 
+def test_a_verdict_word_in_the_reason_does_not_unlock_that_verdict():
+    """Only the DECISION sets the allowed verdict: a reason saying 'approved' or 'rejected' must not let the model say it."""
+    assert "verdict:approve" in violations("Recommend approve.", REASON_SAYS_APPROVED)
+    assert "verdict:reject" in violations("Batch L2200185 should be rejected.", REASON_SAYS_REJECTED)
+
+
+def test_other_verdict_words_are_caught():
+    assert "verdict:approve" in violations("We accept this claim.", REJECTED)
+    assert "verdict:approve" in violations("The stockist is eligible for credit.", NEEDS_PERSON)
+    for text in ("Decline the claim.", "The credit is denied.", "Refuse it.", "It is not eligible for credit."):
+        assert "verdict:reject" in violations(text, ITEM), text
+        assert "verdict:approve" not in violations(text, ITEM), text      # "not eligible for credit" is not an approve
+
+
 def test_a_text_that_agrees_with_the_decision_passes():
     assert violations("Recommend reject: batch K2440124 is outside the 90 day window.", REJECTED) == []
+    assert violations("Declined: batch K2440124 is outside its window.", REJECTED) == []
     assert violations("Claim CLM-2607-02627 can be approved.", ITEM) == []
     assert violations("A written approval from the Area Manager is missing, so a person decides.", NEEDS_PERSON) == []
 
 
+def test_quoting_the_code_written_reason_is_allowed():
+    """The fixed template quotes the reason word for word; that must pass even when the reason says 'rejected'."""
+    assert violations("A person decides. " + REASON_SAYS_REJECTED["reason"], REASON_SAYS_REJECTED) == []
+
+
 def test_templates_never_fail_the_verdict_check():
-    for it in (ITEM, REJECTED, NEEDS_PERSON):
-        assert violations(fixed_template(it), it) == []
+    for it in (ITEM, REJECTED, NEEDS_PERSON, REASON_SAYS_APPROVED, REASON_SAYS_REJECTED):
+        assert violations(fixed_template(it), it) == [], it["id"]
