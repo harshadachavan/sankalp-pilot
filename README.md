@@ -64,7 +64,7 @@ curl -X POST http://127.0.0.1:8765/api/run -H "content-type: application/json" -
 ```bash
 cp .env.example .env                 # then open .env and paste your OpenRouter key after OPENROUTER_API_KEY=
 ```
-Restart the server. `/api/health` now says `"llm_mode": "model"` and shows the model name. The default model is `openai/gpt-4o-mini`; to use another, set `SANKALP_MODEL` in `.env` to any id from https://openrouter.ai/models. The model reads emails and writes the explanations; its text is checked by
+Restart the server. `/api/health` now says `"llm_mode": "model"` and shows the model name. The default model is `openai/gpt-4o-mini`; to use another, set `SANKALP_MODEL` (or `MODEL`, the name the deploy guide uses) in `.env` or on Vercel to any id from https://openrouter.ai/models. The model reads emails and writes the explanations; its text is checked by
 `verify_numbers` and replaced by a code template if it mentions any fact that is not in the evidence. To force offline mode again: `SANKALP_LLM_MODE=offline`.
 
 ### 7. (Optional) Measure cost per request

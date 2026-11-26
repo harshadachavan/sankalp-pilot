@@ -60,10 +60,10 @@ def model_available() -> bool:
     return C.LLM_MODE != "offline" and bool(os.environ.get("OPENROUTER_API_KEY"))
 
 
-def _http_post(url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout: int = 45) -> Dict[str, Any]:
+def _http_post(url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout: Optional[int] = None) -> Dict[str, Any]:
     """POST JSON and return the JSON reply (standard library only, so no extra package is needed). Tests replace this function."""
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout or C.MODEL_TIMEOUT_SECONDS) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 

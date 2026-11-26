@@ -89,9 +89,13 @@ RECURSION_LIMIT = 400             # LangGraph loop safety (one claim line uses a
 # Model. The model only (1) reads an email into fields and (2) explains finished results.
 # It never decides, and it can never change a rule result (see sankalp/verify.py).
 # Reached through OpenRouter. Use any model id from https://openrouter.ai/models (default is a small, cheap one).
-MODEL_NAME = os.environ.get("SANKALP_MODEL", "openai/gpt-4o-mini")
+# SANKALP_MODEL wins; MODEL is also read because the Build and Deploy Guide (step 4) names the Vercel variable MODEL.
+MODEL_NAME = os.environ.get("SANKALP_MODEL") or os.environ.get("MODEL") or "openai/gpt-4o-mini"
 OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
 MAX_OUTPUT_TOKENS = 1200
+# One request makes at most 3 model calls (read the email, explain, one redraft). 3 x 25 s = 75 s stays inside
+# maxDuration = 90 in vercel.json, so a slow model falls back to the offline reader/template instead of a 504.
+MODEL_TIMEOUT_SECONDS = 25
 # LLM_MODE: "auto" = use the model when OPENROUTER_API_KEY is set, else the offline fallback.
 #           "offline" = never call a model (used by tests, so they are free and repeatable).
 LLM_MODE = os.environ.get("SANKALP_LLM_MODE", "auto")

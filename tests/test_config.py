@@ -37,3 +37,22 @@ def test_stock_window_follows_its_own_setting(monkeypatch):
     monkeypatch.setattr(C, "DISPATCH_LOOKBACK_MONTHS", 6)
     monkeypatch.setattr(C, "SCHEME_LOOKBACK_MONTHS", 3)
     assert nodes_stock._window_start() == pd.Timestamp("2026-04-01")
+
+
+def test_model_name_reads_the_deploy_guide_variable_too(monkeypatch):
+    """The deploy guide sets MODEL on Vercel; SANKALP_MODEL still wins when both are set."""
+    import importlib
+    monkeypatch.delenv("SANKALP_MODEL", raising=False)
+    monkeypatch.setenv("MODEL", "some/model-a")
+    assert importlib.reload(C).MODEL_NAME == "some/model-a"
+    monkeypatch.setenv("SANKALP_MODEL", "some/model-b")
+    assert importlib.reload(C).MODEL_NAME == "some/model-b"
+    monkeypatch.undo()
+    importlib.reload(C)                                                       # leave config as the other tests expect
+
+
+def test_three_model_calls_fit_inside_the_vercel_time_limit():
+    import json
+    from pathlib import Path
+    vercel = json.loads((Path(__file__).resolve().parent.parent / "vercel.json").read_text())
+    assert 3 * C.MODEL_TIMEOUT_SECONDS < vercel["functions"]["api/index.py"]["maxDuration"]
