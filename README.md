@@ -37,7 +37,7 @@ pip install -r requirements-dev.txt
 ```bash
 python -m pytest -q
 ```
-You should see `46 passed`. This includes the supplied test pack (`tests/test_sankalp_suite.py`) and the whole workflow end to end.
+You should see `49 passed`. This includes the supplied test pack (`tests/test_sankalp_suite.py`) and the whole workflow end to end.
 
 ### 4. Run the check set (the accuracy proof)
 ```bash
