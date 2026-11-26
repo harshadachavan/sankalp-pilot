@@ -4,7 +4,7 @@
   ],
   "functions": {
     "api/index.py": {
-      "maxDuration": 60,
+      "maxDuration": 90,
       "includeFiles": "{cleaned_data,sankalp,checks,public}/**"
     }
   }

@@ -43,6 +43,7 @@ OLD_EXPIRED_WINDOW_DAYS = 180     # Doc 2 revision history v4.0 : limit before t
 OLD_LIMIT_UNTIL = date(2024, 4, 1)  # claims dated BEFORE this get the 180 day expired window
 TRANSIT_CLAIM_DAYS = 7            # Doc 2 5.2  : breakage / short supply must be raised within 7d of invoice
 NO_INVOICE_ROUTE_FROM = date(2025, 4, 1)  # Doc 2 5.4 v4.2 : no-invoice claims allowed from this date
+PRICE_DROP_DAYS = 30              # R21 : a price-drop claim goes on its own route, within 30 days, with a batch-wise stock statement
 CREDIT_NOTE_DAYS = 30             # Doc 2 5.6  : credit note due within 30 days of the claim
 VERIFY_WORKING_DAYS = 10          # Doc 2 5.6  : physical verification within 10 working days
 CNF_VERIFY_TARGET = 0.95          # Doc 3 Sch. 4 : 95% verified on time (info only, never auto deducted)
@@ -60,8 +61,12 @@ CDC_RETURN_TRANSIT_DAYS = 14      # Doc 3 Sch. 2 2.5 (10 to 14 days); ruling
 CDC_RETURN_MIN_VALUE_INR = 500_000  # ruling (Kavita) : SKU worth >= INR 5 lakh
 SHARE_SMOOTHING_MONTHS = 6        # ruling (Vaishali) : shares reset quarterly from 6-month smoothed orders
 DAYS_PER_MONTH = 30.4             # assumption, logged
-DISPATCH_LOOKBACK_MONTHS = 3      # assumption, logged : dispatch checks look at the last N months of invoices
+DISPATCH_LOOKBACK_MONTHS = 3      # assumption, logged : the stock branch (outward, unmet orders, dispatch checks) uses the last N months of invoices
 FEFO_SKIP_GAP_DAYS = 60           # assumption, logged : "newer batch" means expiring > 60 days later than the held one
+ALLOCATION_BASE_FROM = date(2024, 4, 1)    # D3.1 : starting shares come from FY25 dispatches (1 Apr 2024 ...
+ALLOCATION_BASE_TO = date(2025, 3, 31)     #        ... to 31 Mar 2025), labelled INFERRED
+MONTHLY_SNAPSHOTS_FROM = date(2026, 4, 30) # data fact, logged : the stock snapshot is monthly from this month-end (FEFO check uses only these)
+HOOGHLY_CNF = "CF-E01"            # Final Design D5 : Hooghly gets a manual oldest-expiry pick list until WMS Phase 2
 
 # ----------------------------------------------------------------------------------------------
 # Scheme numbers (Doc 2 Annex B, 4.3, 4.4, 4.5)
@@ -84,9 +89,15 @@ RECURSION_LIMIT = 400             # LangGraph loop safety (one claim line uses a
 # Model. The model only (1) reads an email into fields and (2) explains finished results.
 # It never decides, and it can never change a rule result (see sankalp/verify.py).
 # Reached through OpenRouter. Use any model id from https://openrouter.ai/models (default is a small, cheap one).
-MODEL_NAME = os.environ.get("SANKALP_MODEL", "openai/gpt-4o-mini")
+# SANKALP_MODEL wins; MODEL is also read because the Build and Deploy Guide (step 4) names the Vercel variable MODEL.
+MODEL_NAME = os.environ.get("SANKALP_MODEL") or os.environ.get("MODEL") or "openai/gpt-4o-mini"
 OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
 MAX_OUTPUT_TOKENS = 1200
+# One request makes at most MAX_MODEL_CALLS: read the email once, explain once, and MAX_EXPLANATION_RETRIES redrafts
+# (tests/test_llm.py counts them on a real run). Each call is cut off after MODEL_TIMEOUT_SECONDS of wall-clock time, so
+# 3 x 25 s = 75 s stays inside maxDuration = 90 in vercel.json and a slow model falls back to the offline path, not a 504.
+MAX_MODEL_CALLS = 2 + MAX_EXPLANATION_RETRIES
+MODEL_TIMEOUT_SECONDS = 25
 # LLM_MODE: "auto" = use the model when OPENROUTER_API_KEY is set, else the offline fallback.
 #           "offline" = never call a model (used by tests, so they are free and repeatable).
 LLM_MODE = os.environ.get("SANKALP_LLM_MODE", "auto")

@@ -58,3 +58,12 @@ now, why, and what would change it. The numbers live in `sankalp/config.py`. Sou
 - Tracking cannot compute the 10-working-day rule or the 95% C&F target (no verification date in the register).
 - Voice-note transcripts were supplied, not produced here, and should be checked by a native speaker before they are quoted.
 - Unchecked figures from the Final Design review list: "44 to 48% snapshot under-reporting", "INR 3.91 Cr / 640 lines / INR 3.29 Cr". INR 3.91 Cr is reproduced as Hooghly's total stock value on 30 Sep 2026; the other two are not.
+
+## Changes after the code review (Nov 2026)
+
+- **An unknown email id is `not_found`.** `EML-999` used to come back as "a status question with no claim number". It now says the email is not in `claim_emails.csv` (G6: nothing is guessed).
+- **The explanation may not contradict the decision.** `verify.py` also rejects a model text that states a verdict other than the item's DECISION (approve -> approve; reject -> reject; anything else -> no verdict). Verdict words: approve, accept, "eligible for credit" / reject, decline, deny, refuse, "not eligible" (with -s/-ed/-ing). The reason is NOT used to allow a verdict: C09 is needs-a-person and its reason says "cannot be checked or rejected". Words quoted from the item's own code-written reason or facts are ignored, so the fixed template always passes. "approval" and `NO_INVOICE_NOT_APPROVED` are not verdicts. A redraft, then the template, as for an invented fact. Strict on purpose: "do not approve yet" in a needs-a-person text also falls back to the template.
+- **New config entries (no value changed):** `PRICE_DROP_DAYS = 30` (R21), `ALLOCATION_BASE_FROM/TO` (FY25), `MONTHLY_SNAPSHOTS_FROM = 2026-04-30` (data fact), `HOOGHLY_CNF = "CF-E01"`, `MODEL_TIMEOUT_SECONDS = 25`.
+- **The stock branch reads `DISPATCH_LOOKBACK_MONTHS`.** It read `SCHEME_LOOKBACK_MONTHS` by mistake; both are 3, so no number changed.
+- **Model timeout 25 s of wall-clock time per call, Vercel `maxDuration` 90 s.** A request makes at most `MAX_MODEL_CALLS = 3` (read, explain, one redraft; a test counts them on a real run). The urllib timeout only limits each wait for data, so the call runs in a worker thread and is abandoned after 25 s; a slow model falls back to the offline reader/template instead of a 504.
+- **The two `tests/test_cases_catalog` files stay.** Nothing reads them, but they are supplied course material.

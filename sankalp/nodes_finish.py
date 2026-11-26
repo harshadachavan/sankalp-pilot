@@ -12,7 +12,7 @@ A model reply can never change a decision: decisions are already set by code bef
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 
 import numpy as np
 import pandas as pd
@@ -40,6 +40,21 @@ def jsonable(x: Any) -> Any:
     if isinstance(x, np.bool_):
         return bool(x)
     return x
+
+
+def pick_mixed(pairs: List[tuple], n: int, pinned: Sequence[Dict[str, Any]] = ()) -> List[Dict[str, Any]]:
+    """Choose the stock / scheme items the finish explains. `pairs` are (value, item). `pinned` items come first, then up to
+    n // 4 of each decision kind by value (so the screen is not ten items of one kind), then the rest by value, up to n in all."""
+    ranked = [it for _, it in sorted(pairs, key=lambda p: -p[0])]
+    shown, counts, per_kind = list(pinned), {}, max(1, n // 4)
+    for it in ranked:
+        if len(shown) < n and counts.get(it["decision"], 0) < per_kind:
+            shown.append(it)
+            counts[it["decision"]] = counts.get(it["decision"], 0) + 1
+    for it in ranked:
+        if len(shown) < n and all(it is not s for s in shown):
+            shown.append(it)
+    return shown
 
 
 def _claim_items(line_results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -71,10 +86,14 @@ def draft_explanation(state: SankalpState) -> Dict[str, Any]:
     expl = dict(state.get("explanation") or {})
     src = dict(state.get("explain_source") or {})
     for i in target:
-        expl[i["id"]] = texts.get(i["id"]) or fixed_template(i)
-        src[i["id"]] = "model" if state["usage"].mode == "model" else "template"
+        template = fixed_template(i)
+        expl[i["id"]] = texts.get(i["id"]) or template
+        # label each text by what actually wrote it: the model can fail (or skip an item) after an earlier model call worked
+        src[i["id"]] = "template" if expl[i["id"]] == template else "model"
+    n_model = sum(src[i["id"]] == "model" for i in target)
     return {"items": items, "explanation": expl, "explain_source": src,
-            "decision_log": ["draft_explanation: %d item(s) explained by %s%s" % (len(target), "the model" if state["usage"].mode == "model" else "the code template", " (redraft)" if failed else "")]}
+            "decision_log": ["draft_explanation: %d item(s) explained, %d by the model and %d by the code template%s" % (
+                len(target), n_model, len(target) - n_model, " (redraft)" if failed else "")]}
 
 
 def verify_numbers(state: SankalpState) -> Dict[str, Any]:

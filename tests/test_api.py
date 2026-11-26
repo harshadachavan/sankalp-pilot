@@ -9,6 +9,7 @@ client = TestClient(app)
 def test_health():
     j = client.get("/api/health").json()
     assert j["status"] == "ok" and j["read_only"] is True and j["tasks"] == ["claim", "track", "stock", "scheme"]
+    assert j["ok"] is True and isinstance(j["model_key_set"], bool)       # the two fields the deploy guide checks
 
 
 def test_samples_come_from_the_check_set():

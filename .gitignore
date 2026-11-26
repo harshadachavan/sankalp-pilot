@@ -9,3 +9,4 @@ checks/last_results.csv
 
 .vercel
 .env*
+!.env.example

@@ -22,3 +22,37 @@ def test_top_n_explained_is_set_and_logged():
 def test_four_tasks_and_owners():
     assert C.TASKS == ("claim", "track", "stock", "scheme")
     assert all(t in C.OWNERS for t in C.TASKS)
+
+
+def test_client_facts_and_dates_live_in_config():
+    assert C.PRICE_DROP_DAYS == 30 and C.HOOGHLY_CNF == "CF-E01"
+    assert (C.ALLOCATION_BASE_FROM, C.ALLOCATION_BASE_TO) == (date(2024, 4, 1), date(2025, 3, 31))
+    assert C.MONTHLY_SNAPSHOTS_FROM == date(2026, 4, 30)
+
+
+def test_stock_window_follows_its_own_setting(monkeypatch):
+    """The stock branch must read DISPATCH_LOOKBACK_MONTHS (it used to read the scheme setting by mistake)."""
+    import pandas as pd
+    from sankalp import nodes_stock
+    monkeypatch.setattr(C, "DISPATCH_LOOKBACK_MONTHS", 6)
+    monkeypatch.setattr(C, "SCHEME_LOOKBACK_MONTHS", 3)
+    assert nodes_stock._window_start() == pd.Timestamp("2026-04-01")
+
+
+def test_model_name_reads_the_deploy_guide_variable_too(monkeypatch):
+    """The deploy guide sets MODEL on Vercel; SANKALP_MODEL still wins when both are set."""
+    import importlib
+    monkeypatch.delenv("SANKALP_MODEL", raising=False)
+    monkeypatch.setenv("MODEL", "some/model-a")
+    assert importlib.reload(C).MODEL_NAME == "some/model-a"
+    monkeypatch.setenv("SANKALP_MODEL", "some/model-b")
+    assert importlib.reload(C).MODEL_NAME == "some/model-b"
+    monkeypatch.undo()
+    importlib.reload(C)                                                       # leave config as the other tests expect
+
+
+def test_three_model_calls_fit_inside_the_vercel_time_limit():
+    import json
+    from pathlib import Path
+    vercel = json.loads((Path(__file__).resolve().parent.parent / "vercel.json").read_text())
+    assert C.MAX_MODEL_CALLS * C.MODEL_TIMEOUT_SECONDS < vercel["functions"]["api/index.py"]["maxDuration"] <= 300   # 300 s = Hobby ceiling

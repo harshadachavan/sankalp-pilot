@@ -86,3 +86,57 @@ def test_model_text_that_invents_a_fact_is_replaced_by_the_template(monkeypatch)
     r = out["results"][0]
     assert "999999" not in r["explanation"] and "fact check" in r["explanation_source"]
     assert any("redraft" in line for line in out["decision_log"])   # it was given one redraft first
+
+
+def test_unknown_email_id_is_not_found_not_a_status_question():
+    r = run("claim", "EML-999")["results"][0]
+    assert r["decision"] == "not_found" and "EML-999" in r["reason"]
+
+
+def test_tracking_reason_is_computed_from_the_data():
+    out = run("track", "")
+    overall = next(r for r in out["results"] if r["id"] == "track-overall")
+    assert "%.1f%%" % out["summary"]["late_pct"] in overall["reason"]
+    assert "most" not in overall["reason"]                          # no fixed wording that the data may not support
+
+
+def test_explanation_source_says_template_when_the_model_skips_an_item(monkeypatch):
+    """The model worked earlier in the request but returned nothing for this item: the label must say template, not model."""
+    from sankalp import llm
+
+    def fake(items, usage, hints=None):
+        usage.mode = "model"                                        # an earlier model call succeeded
+        return {}                                                   # ... but this one returned no text for the item
+    monkeypatch.setattr(llm, "explain_items", fake)
+    assert run("claim", "CLM-2607-02627")["results"][0]["explanation_source"] == "template"
+
+
+def test_pasted_register_row_names_its_own_stockist_source():
+    row = '{"claim_no": "CLM-2607-02627", "claim_date": "2026-07-29", "stockist_code": "STK0001", "sku_code": "PFL1002", "batch_no": "K2440124", "qty_claimed": 1}'
+    ev_rows = run("claim", row)["results"][0]["evidence"]
+    stockist = next(e for e in ev_rows if e["fact"] == "stockist")
+    assert "mailbox" not in stockist["source"] and stockist["source"] == "pasted register row"
+
+
+def test_pick_mixed_takes_a_few_of_each_kind_before_filling_by_value():
+    from sankalp.nodes_finish import pick_mixed
+    big = [(100 - i, {"id": "a%d" % i, "decision": "flag_a"}) for i in range(10)]   # ten high-value items of one kind
+    small = [(1, {"id": "b0", "decision": "flag_b"})]                               # one low-value item of another kind
+    pinned = [{"id": "k6", "decision": "ok"}]
+    shown = pick_mixed(big + small, 4, pinned=pinned)
+    assert [i["id"] for i in shown] == ["k6", "a0", "b0", "a1"]                    # pinned, 1 per kind (4 // 4), then fill by value
+
+
+def test_no_code_template_fails_its_own_fact_check_on_any_check_set_record():
+    """Offline, every text IS the code template. If a template ever broke verify (a fact or a verdict word), the finish would
+    have redrafted and labelled it 'failed the fact check'. Run the whole check set and the default views and look."""
+    outs = [run(c["task"], c["input"], json.loads(c["params"]) if c["params"] else {}) for c in run_checks.load_cases()] + [run(t, "") for t in ("track", "stock", "scheme")]
+    failed = [(o["task"], r.get("line") or r.get("id")) for o in outs for r in o.get("results", []) if "failed" in (r.get("explanation_source") or "")]
+    assert failed == []
+
+
+def test_a_register_row_looked_up_by_claim_number_cites_its_own_row():
+    r = run("claim", "CLM-2607-02627")["results"][0]
+    stockist = next(e for e in r["evidence"] if e["fact"] == "stockist")
+    assert stockist["source"].startswith("expiry_claims.csv row ") and stockist["source"].split()[-1].isdigit()
+    assert "origin" not in r["claim"] and "pre_stop" not in r["claim"]       # internal tags stay out of the output

@@ -27,7 +27,7 @@ def load_register(state: SankalpState) -> Dict[str, Any]:
     for key in ("cnf_code", "stockist_code"):
         if p.get(key):
             df = df[df[key] == str(p[key]).upper()]
-    return {"tracking_rows": df, "retries": 0, "line_results": [], "lines": [],
+    return {"tracking_rows": df,
             "decision_log": ["load_register: %d claims loaded from %s" % (len(df), SRC)]}
 
 
@@ -75,10 +75,11 @@ def verification_age(state: SankalpState) -> Dict[str, Any]:
     by_month = (df.assign(month=df["claim_date"].dt.strftime("%Y-%m")).groupby("month").agg(claims=("claim_no", "count"), late=("late", "sum")).reset_index())
     items: List[Dict[str, Any]] = [{
         "id": "track-overall", "kind": "tracking", "decision": "info",
-        "reason": "Credit notes are late for most credited claims. Late is shown for information only and never blocks a claim.",
+        "reason": "%.1f%% of credited claims got their credit note after more than %d days. Late is shown for information only and never blocks a claim." % (
+            summ["late_pct"], C.CREDIT_NOTE_DAYS),
         "facts": ["credited claims: %d" % summ["credited_claims"], "over %d days: %d (%.1f%%)" % (C.CREDIT_NOTE_DAYS, summ["credited_late_over_30d"], summ["late_pct"]),
                   "median days to credit: %g" % summ["median_days_to_credit"], "pending claims: %d" % summ["pending_claims"]],
-        "evidence": [ev("credited claims", summ["credited_claims"], SRC), ev("credited over 30 days", summ["credited_late_over_30d"], SRC),
+        "evidence": [ev("credited claims", summ["credited_claims"], SRC), ev("credited over %d days" % C.CREDIT_NOTE_DAYS, summ["credited_late_over_30d"], SRC),
                      ev("late percent", summ["late_pct"], SRC)]}]
     for r in state["tables"]["late_by_cnf"]:
         items.append({"id": "track-%s" % r["cnf_code"], "kind": "tracking", "decision": "info",

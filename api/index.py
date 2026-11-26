@@ -64,15 +64,14 @@ class RunRequest(BaseModel):
 
 
 @app.get("/api/health")
-@app.get("/health")
 def health() -> Dict[str, Any]:
-    """Liveness check. Also says whether an OpenRouter key is set (never the key itself)."""
-    return {"status": "ok", "llm_mode": "model" if model_available() else "offline", "model": C.MODEL_NAME if model_available() else None,
+    """Liveness check. Also says whether an OpenRouter key is set (never the key itself).
+    `ok` and `model_key_set` are the two fields the Build and Deploy Guide (step 5) tells you to look for."""
+    return {"ok": True, "model_key_set": bool(os.environ.get("OPENROUTER_API_KEY")), "status": "ok", "llm_mode": "model" if model_available() else "offline", "model": C.MODEL_NAME if model_available() else None,
             "as_of": C.AS_OF_DATE.isoformat(), "tasks": list(C.TASKS), "read_only": True}
 
 
 @app.get("/api/samples")
-@app.get("/samples")
 def samples() -> Dict[str, Any]:
     """Example inputs for the screen: one click loads a real record (typical, awkward, needs-a-person)."""
     path = ROOT / "checks" / "check_set.csv"
@@ -86,7 +85,6 @@ def samples() -> Dict[str, Any]:
 
 
 @app.post("/api/run")
-@app.post("/run")
 def run_request(req: RunRequest):
     """Run one request. A plain error message (never a stack trace, never a guess) is returned if something goes wrong."""
     if req.task not in C.TASKS:

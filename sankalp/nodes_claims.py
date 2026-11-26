@@ -48,6 +48,13 @@ def _log(msg: str) -> Dict[str, List[str]]:
     return {"decision_log": [msg]}
 
 
+def _result(decision: str, reason: str, code: str, evidence: List[Dict[str, Any]], claim: Optional[Dict[str, Any]] = None,
+            line_no: int = 1) -> Dict[str, Any]:
+    """A finished line that ran NO rule checks (a lookup, a not-found, a non-claim): same shape as finish_line's result."""
+    return {"line_no": line_no, "decision": decision, "reason": reason, "reasons": [code], "flags": [], "stop": None,
+            "claim": claim or {}, "evidence": evidence, "owner": C.OWNERS["claim"]}
+
+
 # ------------------------------------------------------------------------------------------------
 # intake  (C1.1)
 # ------------------------------------------------------------------------------------------------
@@ -65,7 +72,7 @@ def intake(state: SankalpState) -> Dict[str, Any]:
     if re.fullmatch(r"EML-\d{3}", raw, re.I):                      # a stored email, looked up by id
         row = d.email_row(raw)
         if row is None:
-            return {"input_type": "status_query", "input_meta": {**meta, "email_id": raw},
+            return {"input_type": "email_not_found", "input_meta": {**meta, "email_id": raw.upper()},
                     "lines": [], **_log("intake: email %s not found in claim_emails.csv" % raw)}
         meta.update({"email_id": row["email_id"], "received_date": str(row["received_date"]),
                      "mailbox_stockist": None if pd.isna(row["stockist_code_by_mailbox_rule"]) else str(row["stockist_code_by_mailbox_rule"]),
@@ -94,13 +101,13 @@ def intake(state: SankalpState) -> Dict[str, Any]:
     if meta["injection_suspected"]:
         log += "; instruction-like text found and IGNORED (it cannot change any check)"
     return {"input_type": itype, "raw_input": raw, "input_meta": meta, "lines": [], "line_index": 0,
-            "retries": 0, "line_results": [], **clear_line_fields(), **_log(log)}
+            **clear_line_fields(), **_log(log)}
 
 
 def route_input(state: SankalpState) -> str:
     """Route route_input: an email goes to the model reader; a register row goes straight to cleaning (one line)."""
-    return {"email": "extract_fields", "register_row": "clean_and_lookup",
-            "status_query": "status_lookup"}.get(state.get("input_type", ""), "not_a_claim")
+    return {"email": "extract_fields", "register_row": "clean_and_lookup", "status_query": "status_lookup",
+            "email_not_found": "status_lookup"}.get(state.get("input_type", ""), "not_a_claim")
 
 
 # ------------------------------------------------------------------------------------------------
@@ -110,33 +117,35 @@ def route_input(state: SankalpState) -> str:
 def status_lookup(state: SankalpState) -> Dict[str, Any]:
     """An email that only asks 'what is the status of CLM-...'. We LOOK UP the claim in the register (never check it)."""
     d = get_data()
-    text = "%s\n%s" % (state.get("input_meta", {}).get("subject", ""), state.get("raw_input", ""))
+    meta = state.get("input_meta", {})
+    if state.get("input_type") == "email_not_found":   # an email id that is not in the mailbox extract: say so, never guess
+        eid = meta.get("email_id")
+        r = _result("not_found", "Email %s is not in claim_emails.csv. Nothing is guessed." % eid, "EMAIL_NOT_FOUND",
+                    [ev("email id looked up", eid, "claim_emails.csv (no such email_id)")])
+        return {"line_results": [r], **_log("status_lookup: email %s not found" % eid)}
+    text = "%s\n%s" % (meta.get("subject", ""), state.get("raw_input", ""))
     results = []
     nos = sorted(set(m.upper() for m in re.findall(r"CLM-\d{4}-\d{5}", text, re.I)))
     for i, no in enumerate(nos, 1):
         row = d.claim_by_no(no)
         if row is None:
-            results.append({"line_no": i, "decision": "not_found", "reason": "Claim %s is not in the claims register. Nothing is guessed." % no,
-                            "reasons": ["CLAIM_NOT_FOUND"], "flags": [], "stop": None, "claim": {"claim_no": no}, "evidence": [
-                                ev("claim number looked up", no, "expiry_claims.csv (no such claim_no)")], "owner": C.OWNERS["claim"]})
+            results.append(_result("not_found", "Claim %s is not in the claims register. Nothing is guessed." % no, "CLAIM_NOT_FOUND",
+                                   [ev("claim number looked up", no, "expiry_claims.csv (no such claim_no)")], {"claim_no": no}, i))
         else:
-            results.append({"line_no": i, "decision": "info", "reason": "Claim %s is %s." % (no, row["status"]),
-                            "reasons": ["STATUS_SHOWN"], "flags": [], "stop": None, "claim": {"claim_no": no}, "owner": C.OWNERS["claim"],
-                            "evidence": [ev("claim status", str(row["status"]), "expiry_claims.csv row %d" % int(row["source_row"])),
-                                         ev("claim date", str(row["claim_date"])[:10], "expiry_claims.csv row %d" % int(row["source_row"])),
-                                         ev("credit note date", "" if pd.isna(row["credit_note_date"]) else str(row["credit_note_date"])[:10],
-                                            "expiry_claims.csv row %d" % int(row["source_row"]))]})
-    if not results:  # e.g. status asked by batch or by an unknown email id
-        results.append({"line_no": 1, "decision": "needs_person", "reason": "A status question with no claim number: a person must look it up.",
-                        "reasons": ["STATUS_WITHOUT_CLAIM_NO"], "flags": [], "stop": None, "claim": {}, "evidence": [], "owner": C.OWNERS["claim"]})
+            src = "expiry_claims.csv row %d" % int(row["source_row"])
+            cn_date = "" if pd.isna(row["credit_note_date"]) else str(row["credit_note_date"])[:10]
+            results.append(_result("info", "Claim %s is %s." % (no, row["status"]), "STATUS_SHOWN",
+                                   [ev("claim status", str(row["status"]), src), ev("claim date", str(row["claim_date"])[:10], src),
+                                    ev("credit note date", cn_date, src)], {"claim_no": no}, i))
+    if not results:  # e.g. a status asked by batch, with no claim number
+        results.append(_result("needs_person", "A status question with no claim number: a person must look it up.", "STATUS_WITHOUT_CLAIM_NO", []))
     return {"line_results": results, **_log("status_lookup: %d claim number(s) looked up, no rules run" % len(results))}
 
 
 def not_a_claim(state: SankalpState) -> Dict[str, Any]:
     """The text is not a claim (a complaint, a scheme question ...). Code hands it to a person; the model is not used."""
-    r = {"line_no": 1, "decision": "needs_person", "reason": "This message is not an expiry claim, so no claim checks were run.",
-         "reasons": ["NOT_A_CLAIM"], "flags": [], "stop": None, "claim": {}, "owner": C.OWNERS["claim"], "evidence": [
-             ev("message kind", "not a claim", "intake: no batch, no quantity, no claim number")]}
+    r = _result("needs_person", "This message is not an expiry claim, so no claim checks were run.", "NOT_A_CLAIM",
+                [ev("message kind", "not a claim", "intake: no batch, no quantity, no claim number")])
     return {"line_results": [r], **_log("not_a_claim: handed to a person")}
 
 
@@ -170,10 +179,10 @@ def clean_and_lookup(state: SankalpState) -> Dict[str, Any]:
         if row is None:
             r = d.claim_by_no(meta.get("claim_no", ""))
             if r is None:
-                return {"lines": [], "line_results": [{"line_no": 1, "decision": "not_found", "claim": {"claim_no": meta.get("claim_no")},
-                        "reason": "Claim %s is not in the claims register." % meta.get("claim_no"), "reasons": ["CLAIM_NOT_FOUND"], "flags": [], "stop": None,
-                        "owner": C.OWNERS["claim"], "evidence": [ev("claim number looked up", meta.get("claim_no"), "expiry_claims.csv (no such claim_no)")]}],
-                        **_log("clean_and_lookup: claim not in register")}
+                no = meta.get("claim_no")
+                r = _result("not_found", "Claim %s is not in the claims register." % no, "CLAIM_NOT_FOUND",
+                            [ev("claim number looked up", no, "expiry_claims.csv (no such claim_no)")], {"claim_no": no})
+                return {"lines": [], "line_results": [r], **_log("clean_and_lookup: claim not in register")}
             row = {"claim_no": r["claim_no"], "claim_date": str(r["claim_date"])[:10], "stockist_code": r["stockist_code"],
                    "cnf_code": r["cnf_code"], "sku_code": r["sku_code"], "batch_no": r["batch_no"], "qty_claimed": r["qty_claimed"],
                    "claim_type": r["claim_type"], "original_invoice_ref": None if pd.isna(r["original_invoice_ref"]) else r["original_invoice_ref"],
@@ -191,7 +200,8 @@ def clean_and_lookup(state: SankalpState) -> Dict[str, Any]:
                         sku_code=str(g.get("sku_code") or "").upper() or None, batch_no=str(g.get("batch_no") or "").upper() or None,
                         batch_clean=True, qty=float(g.get("qty_claimed") or 0) or None, unit="packs",
                         invoice_ref=R.normalise_invoice_no(g.get("original_invoice_ref")), stated_type=_norm_type(g.get("claim_type")),
-                        approval_text=g.get("remarks"), source=g.get("_source", "pasted row"), claim_value_inr=g.get("claim_value_inr"))
+                        approval_text=g.get("remarks"), source=g.get("_source", "pasted register row"), claim_value_inr=g.get("claim_value_inr"),
+                        origin="register")
         else:                                                           # ---- email line
             sku, how = d.resolve_sku("%s %s" % (rl.get("product") or "", rl.get("source_line") or ""))
             stockist = meta.get("mailbox_stockist")
@@ -199,7 +209,8 @@ def clean_and_lookup(state: SankalpState) -> Dict[str, Any]:
                         cnf_code=d.stockist_cnf(stockist) if stockist else None, sku_code=sku,
                         batch_no=rl.get("batch_no"), batch_clean=rl.get("batch_clean", True), qty=rl.get("qty"), unit=rl.get("unit"),
                         invoice_ref=R.normalise_invoice_no(rl.get("invoice_ref")), stated_type=_norm_type(rl.get("claim_type")),
-                        approval_text=rl.get("approval_text"), is_resend=bool(rl.get("is_resend")), source="%s line %d" % (meta.get("source", "email"), i))
+                        approval_text=rl.get("approval_text"), is_resend=bool(rl.get("is_resend")), source="%s line %d" % (meta.get("source", "email"), i),
+                        origin="email")
             line["notes"].append("SKU read as %s by %s" % (sku, how) if sku else "SKU not identified (%s)" % how)
         # --- C1.3 standardise: boxes -> packs using the SKU pack size ------------------------------
         if line.get("unit") == "boxes" and line.get("qty"):
@@ -231,7 +242,7 @@ def clean_and_lookup(state: SankalpState) -> Dict[str, Any]:
 
     if not out:    # C1.2 fail: nothing readable -> one synthetic line that stops: needs a person
         out = [{"line_no": 1, "notes": [], "pre_stop": _stop("needs_person", "UNREADABLE: no claim line could be read from the text", "C1.2")}]
-    return {"lines": out, "line_index": 0, "line_results": [], **_log("clean_and_lookup: %d line(s) cleaned and looked up" % len(out))}
+    return {"lines": out, "line_index": 0, **_log("clean_and_lookup: %d line(s) cleaned and looked up" % len(out))}
 
 
 # ------------------------------------------------------------------------------------------------
@@ -244,7 +255,8 @@ def select_line(state: SankalpState) -> Dict[str, Any]:
     upd: Dict[str, Any] = {**clear_line_fields(), "claim": dict(line)}
     ev_rows = [ev("claim line source", line.get("source", "input"), "input")]
     if line.get("stockist_code"):
-        src = "mailbox rule (a hint, not proof of who sent it - M5)" if not str(line.get("source", "")).startswith("expiry_claims") else "expiry_claims.csv"
+        # a register row names its own stockist; an email's stockist is only the mailbox rule's guess
+        src = line["source"] if line.get("origin") == "register" else "mailbox rule (a hint, not proof of who sent it - M5)"
         ev_rows.append(ev("stockist", line["stockist_code"], src))
     for n in line.get("notes", []):
         ev_rows.append(ev("note", n, "clean_and_lookup"))
@@ -273,7 +285,7 @@ def eligibility_checks(state: SankalpState) -> Dict[str, Any]:
                               ("quantity", c.get("qty")))
                if v in (None, "", 0)]
     if missing:
-        return {"missing_fields": missing, "rule_results": [{"rule": "C1.5", "passed": False, "detail": "missing: " + ", ".join(missing)}],
+        return {"rule_results": [{"rule": "C1.5", "passed": False, "detail": "missing: " + ", ".join(missing)}],
                 "stop": _stop("needs_person", "MISSING_FIELDS: " + ", ".join(missing), "C1.5")}
     rr.append({"rule": "C1.5", "passed": True, "detail": "sku, batch, expiry and quantity present"})
     claim_date = R.to_date(c["claim_date"])
@@ -294,7 +306,7 @@ def eligibility_checks(state: SankalpState) -> Dict[str, Any]:
                 "stop": _stop("reject", "SALEABLE_RETURN: only non-saleable (near expiry, expired, breakage) returns are accepted (R1, Doc 2 5.1)", "C2.1")}
     if stated == R.PRICE_DROP:
         return {"evidence": evd, "flags": flags, "rule_results": rr + [{"rule": "C2.1", "passed": False, "detail": "price drop"}],
-                "stop": _stop("separate_route", "PRICE_DROP: valid but handled on its own route (30 days with a batch-wise stock statement, R21)", "C2.1")}
+                "stop": _stop("separate_route", "PRICE_DROP: valid but handled on its own route (%d days with a batch-wise stock statement, R21)" % C.PRICE_DROP_DAYS, "C2.1")}
     rr.append({"rule": "C2.1", "passed": True, "detail": "claim type %s" % (stated or "not stated: dates decide")})
 
     # C2.1a - invoice: found / blank / quoted but not found
@@ -337,21 +349,23 @@ def eligibility_checks(state: SankalpState) -> Dict[str, Any]:
 
     # C3.0 - which window? the STATED type is kept; if none is stated the dates decide
     ctype = stated or R.infer_type_from_dates(eff_date, expiry)
-    if ctype is None and c.get("is_resend") and not len(prior):   # a resend whose original claim is unknown: a person decides (see below)
+    # a RESEND we cannot link to its first claim: the window must be judged on the ORIGINAL date and the same goods must never
+    # be credited twice (Neha ruling), so a reject on today's date would be unfair and an approve would be unsafe -> a person decides
+    resend_unlinked = bool(c.get("is_resend")) and not len(prior)
+    resend_stop = _stop("needs_person", "RESEND_ORIGINAL_NOT_FOUND: the email says it is a resend but no earlier claim on this stockist and batch "
+                                        "is in the register, so the window cannot be judged on the original date", "C3.0")
+    if ctype is None and resend_unlinked:
         return {"evidence": evd, "flags": flags, "rule_results": rr + [{"rule": "C3.0", "passed": False, "detail": "outside every window, resend"}],
-                "stop": _stop("needs_person", "RESEND_ORIGINAL_NOT_FOUND: the email says it is a resend but no earlier claim on this stockist and batch is in the register, so the window cannot be judged on the original date", "C3.0")}
+                "stop": resend_stop}
     if ctype is None:
         return {"evidence": evd, "flags": flags, "rule_results": rr + [{"rule": "C3.0", "passed": False, "detail": "outside every window"}],
                 "stop": _stop("reject", "OUTSIDE_WINDOW: the claim date fits neither the near-expiry nor the expired window for expiry %s (R4, R5)" % c["expiry"], "C3.0")}
     w = R.window_check(ctype, eff_date, expiry, invoice_date)
     rr.append({"rule": w["rule"], "passed": w["outcome"] == "pass", "detail": w["reason"]})
     c["claim_type"] = ctype
-    if c.get("is_resend") and not len(prior):
-        # a RESEND we cannot link to its first claim: the window must be judged on the ORIGINAL date and the same goods must never
-        # be credited twice (Neha ruling), so a reject on today's date would be unfair and an approve would be unsafe -> a person decides
+    if resend_unlinked:
         if w["outcome"] == "reject":
-            return {"claim": c, "evidence": evd, "flags": flags, "rule_results": rr,
-                    "stop": _stop("needs_person", "RESEND_ORIGINAL_NOT_FOUND: the email says it is a resend but no earlier claim on this stockist and batch is in the register, so the window cannot be judged on the original date", "C3.0")}
+            return {"claim": c, "evidence": evd, "flags": flags, "rule_results": rr, "stop": resend_stop}
         flags.append("RESEND_ORIGINAL_NOT_FOUND")
     if w["outcome"] != "pass":
         return {"claim": c, "evidence": evd, "flags": flags, "rule_results": rr,
@@ -498,7 +512,7 @@ def finish_line(state: SankalpState) -> Dict[str, Any]:
             age = R.credit_note_age_days(r["claim_date"], r["credit_note_date"], C.AS_OF_DATE)
     result = {"line_no": c.get("line_no", state.get("line_index", 0) + 1), "decision": decision, "reason": reason, "reasons": reasons,
               "flags": flags, "stop": stop, "linked_claim": state.get("linked_claim"), "value_inr": state.get("value_inr"),
-              "claim": {k: v for k, v in c.items() if k not in ("pre_stop",)}, "evidence": state.get("evidence", []),
+              "claim": {k: v for k, v in c.items() if k not in ("pre_stop", "origin")}, "evidence": state.get("evidence", []),
               "rule_results": state.get("rule_results", []), "owner": C.OWNERS["claim"], "age": age}
     return {"line_results": [result], "line_index": state.get("line_index", 0) + 1, **clear_line_fields(),
             **_log("finish_line: line %s -> %s" % (result["line_no"], decision))}

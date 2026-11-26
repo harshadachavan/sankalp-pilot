@@ -16,14 +16,15 @@ import pandas as pd
 from . import config as C
 from . import rules as R
 from .data import ev, get_data
+from .nodes_finish import pick_mixed
 from .state import SankalpState
 
 SNAP, SALES = "cnf_stock_snapshot.csv", "primary_sales.csv"
 
 
 def _window_start() -> pd.Timestamp:
-    """First day of the 3-month window that ends at AS_OF_DATE (Jul 1 for an as-of of 30 Sep)."""
-    return (pd.Timestamp(C.AS_OF_DATE).to_period("M") - (C.SCHEME_LOOKBACK_MONTHS - 1)).to_timestamp()
+    """First day of the DISPATCH_LOOKBACK_MONTHS window that ends at AS_OF_DATE (Jul 1 for 3 months to 30 Sep)."""
+    return (pd.Timestamp(C.AS_OF_DATE).to_period("M") - (C.DISPATCH_LOOKBACK_MONTHS - 1)).to_timestamp()
 
 
 # ------------------------------------------------------------------------------------------------
@@ -44,7 +45,7 @@ def prepare_data(state: SankalpState) -> Dict[str, Any]:
     cur["value_inr"] = cur["qty_on_hand_packs"] * cur["pts"]
     start, end = _window_start(), pd.Timestamp(C.AS_OF_DATE)
     s = d.sales[(d.sales["invoice_date"] >= start) & (d.sales["invoice_date"] <= end)]
-    months = C.SCHEME_LOOKBACK_MONTHS
+    months = C.DISPATCH_LOOKBACK_MONTHS
     normal = s[s["scheme_code"].isna()].groupby(["cnf_code", "sku_code"])["invoiced_qty"].sum().div(months).rename("outward_m")
     # unmet orders: ordered once per invoice line; a repeated identical order (same stockist, SKU, quantity) counts ONCE
     lines = s.groupby(["invoice_no", "stockist_code", "cnf_code", "sku_code"]).agg(ordered=("ordered_qty", "first"), paid=("invoiced_qty", "sum")).reset_index()
@@ -52,7 +53,7 @@ def prepare_data(state: SankalpState) -> Dict[str, Any]:
     unmet = lines[lines["unmet"] > 0].drop_duplicates(["stockist_code", "sku_code", "ordered"])
     unmet_m = unmet.groupby(["cnf_code", "sku_code"])["unmet"].sum().div(months).rename("unmet_m")
     return {"stock_df": {"cur": cur, "latest": latest, "sales_window": s, "normal": normal, "unmet": unmet_m, "lines": lines},
-            "retries": 0, "line_results": [], "lines": [], "batch_flags": [], "dispatch_flags": [], "allocation_draft": [], "return_requests": [],
+            "batch_flags": [], "dispatch_flags": [], "allocation_draft": [], "return_requests": [],
             "decision_log": ["prepare_data: snapshot %s (%d rows) and %d invoice rows in the 3-month window" % (str(latest)[:10], len(cur), len(s))]}
 
 
@@ -97,11 +98,11 @@ def allocation_review(state: SankalpState) -> Dict[str, Any]:
     sd = state["stock_df"]
     pos, cur = sd["pos"], sd["cur"]
     sales = d.sales
-    fy25 = sales[(sales["invoice_date"] >= "2024-04-01") & (sales["invoice_date"] <= "2025-03-31")]
+    fy25 = sales[(sales["invoice_date"] >= pd.Timestamp(C.ALLOCATION_BASE_FROM)) & (sales["invoice_date"] <= pd.Timestamp(C.ALLOCATION_BASE_TO))]
     disp = fy25.assign(p=fy25["invoiced_qty"] + fy25["free_qty"]).groupby(["cnf_code", "sku_code"])["p"].sum()
     share_fy25 = (disp / disp.groupby(level="sku_code").transform("sum")).rename("share_fy25")
     # quarter reset: the 6 months BEFORE the current quarter, ordered packs counted once per invoice line
-    q_start = (pd.Timestamp(C.AS_OF_DATE).to_period("M") - 2).to_timestamp()   # first day of the current quarter (1 Jul)
+    q_start = pd.Timestamp(C.AS_OF_DATE).to_period("Q").start_time            # first day of the current quarter (1 Jul)
     w_start = q_start - pd.DateOffset(months=C.SHARE_SMOOTHING_MONTHS)
     win = sales[(sales["invoice_date"] >= w_start) & (sales["invoice_date"] < q_start)]
     ordered = win.groupby(["invoice_no", "cnf_code", "sku_code"])["ordered_qty"].first().reset_index().groupby(["cnf_code", "sku_code"])["ordered_qty"].sum()
@@ -203,7 +204,7 @@ def dispatch_checks(state: SankalpState) -> Dict[str, Any]:
     s["dte"] = (s["expiry_date"] - s["invoice_date"]).dt.days
     s["rsl"] = s["dte"] / s["life"]
     # held earliest-expiry batch at the latest snapshot BEFORE each invoice (monthly snapshots only, from Apr 2026)
-    snap = d.snapshot[(d.snapshot["qty_on_hand_packs"] > 0) & d.snapshot["batch_no"].notna() & (d.snapshot["snapshot_date"] >= "2026-04-30")]
+    snap = d.snapshot[(d.snapshot["qty_on_hand_packs"] > 0) & d.snapshot["batch_no"].notna() & (d.snapshot["snapshot_date"] >= pd.Timestamp(C.MONTHLY_SNAPSHOTS_FROM))]
     idx = snap.groupby(["snapshot_date", "cnf_code", "sku_code"])["expiry_date"].idxmin()
     held = snap.loc[idx, ["snapshot_date", "cnf_code", "sku_code", "batch_no", "expiry_date", "qty_on_hand_packs", "source_row"]]
     held.columns = ["snap_date", "cnf_code", "sku_code", "held_batch", "held_exp", "held_qty", "held_row"]
@@ -220,7 +221,7 @@ def dispatch_checks(state: SankalpState) -> Dict[str, Any]:
         if r.rsl < C.MIN_RSL:
             kinds.append("SHORT_SHELF_LIFE_AT_BILLING")
         if r.dte < C.BLOCK_DAYS:
-            kinds.append("DISPATCHED_UNDER_60_DAYS")
+            kinds.append("DISPATCHED_UNDER_%d_DAYS" % C.BLOCK_DAYS)
         if r.fefo_skip:
             kinds.append("POSSIBLE_FEFO_SKIP")
         flags.append({"invoice_no": r.invoice_no, "invoice_date": str(r.invoice_date)[:10], "cnf_code": r.cnf_code, "stockist_code": r.stockist_code, "sku_code": r.sku_code,
@@ -230,7 +231,7 @@ def dispatch_checks(state: SankalpState) -> Dict[str, Any]:
                       "held_source": ("%s row %d" % (SNAP, int(r.held_row))) if r.fefo_skip else None})
     # Hooghly manual pick list until WMS Phase 2: oldest expiry first for every SKU with a batch under the early-warning level
     b = sd["batches_on_hand"]
-    e01 = b[(b["cnf_code"] == "CF-E01") & b["life_days"].notna()].copy()
+    e01 = b[(b["cnf_code"] == C.HOOGHLY_CNF) & b["life_days"].notna()].copy()
     e01["rsl"] = e01["days_left"] / e01["life_days"]
     skus = e01[e01["rsl"] < C.EARLY_WARNING_RSL]["sku_code"].unique()
     pick = e01[e01["sku_code"].isin(skus)].sort_values(["sku_code", "expiry_date"])
@@ -251,104 +252,97 @@ def _item(id_, kind, decision, reason, facts, evidence):
     return {"id": id_, "kind": kind, "decision": decision, "reason": reason, "facts": facts, "evidence": evidence, "owner": C.OWNERS["stock"]}
 
 
-def save_stock_results(state: SankalpState) -> Dict[str, Any]:
-    """Save the tables and pick the items the shared finish will explain: the TOP_N_EXPLAINED by rupee value, or, when the
-    screen filtered by C&F / SKU / batch / invoice / stockist, exactly the matching records (and 'not found' if there are none)."""
-    sd = state["stock_df"]
-    p = state.get("params") or {}
-    pos, cur = sd["pos"], sd["cur"]
-    bf, df_, reqs = state.get("batch_flags", []), state.get("dispatch_flags", []), state.get("return_requests", [])
+def _filtered_items(sd: Dict[str, Any], bf: List[Dict[str, Any]], df_: List[Dict[str, Any]], filt: Dict[str, str]) -> List[Dict[str, Any]]:
+    """The screen gave filters (C&F / SKU / batch / invoice / stockist): exactly the matching records, or one 'not found' item."""
+    pos = sd["pos"]
     items: List[Dict[str, Any]] = []
-    filt = {k: str(v).upper() for k, v in p.items() if k in ("cnf_code", "sku_code", "batch_no", "invoice_no", "stockist_code") and v}
 
     def _match(row: Dict[str, Any], keys: tuple) -> bool:
         """A record matches only if it can answer EVERY filter the screen gave (a batch record cannot answer an invoice filter)."""
         return all(k in keys and str(row.get(k, "")).upper() == v for k, v in filt.items())
 
-    if filt:
-        if "cnf_code" in filt and "sku_code" in filt and "batch_no" not in filt and "invoice_no" not in filt:
-            for r in pos[(pos["cnf_code"] == filt["cnf_code"]) & (pos["sku_code"] == filt["sku_code"])].itertuples():
-                dec = {"short": "flag_short", "excess": "flag_excess", "needs_person": "needs_person", "ok": "ok"}[r.status]
-                items.append(_item("pos-%s-%s" % (r.cnf_code, r.sku_code), "stock_position", dec,
-                                   "Stock position %s at %s on %s." % (r.sku_code, r.cnf_code, str(sd["latest"])[:10]),
-                                   ["stock packs: %g" % r.stock, "normal monthly outward: %.1f" % r.outward_m, "unmet orders per month: %.1f" % r.unmet_m,
-                                    "cover months: %s" % ("n/a" if pd.isna(r.cover_months) else "%.2f" % r.cover_months)],
-                                   [ev("stock on hand", float(r.stock), "%s rows %s" % (SNAP, r.rows)), ev("normal monthly outward", round(float(r.outward_m), 1), SALES),
-                                    ev("excess limit (months)", C.EXCESS_COVER_MONTHS, "Doc 3 Sch. 2 2.2; ruling (Kavita)")]))
-        for f in bf:
-            if _match(f, ("cnf_code", "sku_code", "batch_no")):
-                items.append(_item("batch-%s-%s" % (f["cnf_code"], f["batch_no"]), "batch", "flag_" + f["status"], f["reason"],
-                                   ["batch %s" % f["batch_no"], "qty: %g" % f["qty"], "RSL percent: %s" % f.get("rsl_pct"), "days to expiry: %s" % f.get("days_left")],
-                                   [ev("RSL percent", f.get("rsl_pct"), f["source"]), ev("expiry date", f.get("expiry_date"), f["source"])]))
-        if "batch_no" in filt and not (set(filt) - {"cnf_code", "sku_code", "batch_no"}) and not any(i["kind"] == "batch" for i in items):
-            b = sd["batches_on_hand"]
-            for r in b[b["batch_no"] == filt["batch_no"]].itertuples():
-                items.append(_item("batch-%s-%s" % (r.cnf_code, r.batch_no), "batch", "ok", "Batch %s is not flagged." % r.batch_no, ["qty: %g" % r.qty_on_hand_packs],
-                                   [ev("qty on hand", float(r.qty_on_hand_packs), "%s row %d" % (SNAP, int(r.source_row)))]))
-        for f in df_:
-            if _match(f, ("cnf_code", "sku_code", "batch_no", "invoice_no", "stockist_code")):
-                dec = "flag_possible_fefo_skip" if "POSSIBLE_FEFO_SKIP" in f["flags"] else "flag_" + f["flags"][0].lower()
-                ex = [ev("dispatched batch", f["batch_no"], f["source"]), ev("quantity", f["qty"], f["source"])]
-                facts = ["invoice %s" % f["invoice_no"], "batch %s" % f["batch_no"], "qty: %g" % f["qty"], "invoice date: %s" % f["invoice_date"]]
-                if f["held_older_batch"]:
-                    ex.append(ev("older batch held at the prior month-end", f["held_older_batch"], f["held_source"]))
-                    ex.append(ev("older batch expiry", f["held_older_expiry"], f["held_source"]))
-                    facts += ["older batch held: %s" % f["held_older_batch"], "older batch expiry: %s" % f["held_older_expiry"]]
-                why = ("POSSIBLE only: no warehouse data, month-end stock only." if f["held_older_batch"] else
-                       "RSL %.1f%% on the invoice date is below the %.0f%% floor (X1, Doc 2 7.1): needs the stockist's agreement, not a silent block." % (f["rsl_pct"], C.MIN_RSL * 100))
-                items.append(_item("disp-%s-%s" % (f["invoice_no"], f["batch_no"]), "dispatch", dec, why, facts, ex))
-        if "invoice_no" in filt or "stockist_code" in filt:
-            lines = sd["lines"]
-            q = lines.copy()
-            if "invoice_no" in filt:
-                q = q[q["invoice_no"] == filt["invoice_no"]]
-            if "stockist_code" in filt:
-                q = q[q["stockist_code"] == filt["stockist_code"]]
-            if "sku_code" in filt:
-                q = q[q["sku_code"] == filt["sku_code"]]
-            for r in q[q["unmet"] > 0].head(C.TOP_N_EXPLAINED).itertuples():
-                items.append(_item("unmet-%s-%s" % (r.invoice_no, r.sku_code), "unmet_order", "flag_unmet_order",
-                                   "Order line supplied less than ordered: shown as unmet demand, not low demand.",
-                                   ["invoice %s" % r.invoice_no, "ordered: %g" % r.ordered, "supplied: %g" % r.paid],
-                                   [ev("ordered", float(r.ordered), SALES), ev("supplied (paid packs)", float(r.paid), SALES)]))
-        if not items:
-            items.append(_item("not-found", "query", "not_found", "No matching record was found in the extracts. Nothing is guessed.",
-                               ["filters: " + ", ".join("%s=%s" % (k, v) for k, v in filt.items())], [ev("filters", str(filt), "no matching rows")]))
-    else:
-        cand: List[Dict[str, Any]] = []
-        for f in bf:
-            if f["status"] in ("blocked", "at_risk"):
-                cand.append((f["value_inr"], _item("batch-%s-%s" % (f["cnf_code"], f["batch_no"]), "batch", "flag_" + f["status"], f["reason"],
-                             ["%s batch %s at %s" % (f["sku_code"], f["batch_no"], f["cnf_code"]), "qty: %g" % f["qty"], "RSL percent: %s" % f["rsl_pct"], "value INR: %s" % format(int(f["value_inr"]), ",")],
-                             [ev("RSL percent", f["rsl_pct"], f["source"]), ev("value INR", f["value_inr"], f["source"])])))
-        for r in pos[pos["status"] == "excess"].itertuples():
-            cand.append((float(r.value_inr), _item("excess-%s-%s" % (r.cnf_code, r.sku_code), "stock_position", "flag_excess", "Cover is above the %.1f-month limit." % C.EXCESS_COVER_MONTHS,
-                         ["%s at %s" % (r.sku_code, r.cnf_code), "stock packs: %g" % r.stock, "cover months: %.2f" % r.cover_months],
-                         [ev("cover months", round(float(r.cover_months), 2), "%s rows %s; %s" % (SNAP, r.rows, SALES))])))
-        for row in sd["pos"][sd["pos"]["status"] == "short"].sort_values("unmet_m", ascending=False).head(C.TOP_N_EXPLAINED).itertuples():
-            cand.append((float(row.unmet_m) * 100.0, _item("short-%s-%s" % (row.cnf_code, row.sku_code), "stock_position", "flag_short", "Out of stock with unmet orders.",
-                         ["%s at %s" % (row.sku_code, row.cnf_code), "unmet orders per month: %.1f" % row.unmet_m],
-                         [ev("unmet orders per month", round(float(row.unmet_m), 1), SALES)])))
-        per = pd.DataFrame(sd["dispatch_lines"]).groupby("cnf_code").agg(n=("fefo_skip", "size"), skips=("fefo_skip", "sum"))
-        for c_, r in per.iterrows():
-            pct = round(100.0 * r["skips"] / r["n"], 1)
-            cand.append((float(r["skips"]) * 1000.0, _item("fefo-%s" % c_, "dispatch", "flag_possible_fefo_skip", "POSSIBLE only: month-end stock, no warehouse data.",
-                         ["%s: %d of %d invoice lines show an older batch held" % (c_, r["skips"], r["n"]), "possible FEFO skip percent: %g" % pct],
-                         [ev("possible FEFO skip lines", int(r["skips"]), SALES + " and " + SNAP), ev("invoice lines checked", int(r["n"]), SALES)])))
-        # a few of each kind first (so the screen is not one kind only), then fill up to TOP_N_EXPLAINED by rupee value
-        cand.sort(key=lambda x: -x[0])
-        per_kind = max(1, C.TOP_N_EXPLAINED // 4)
-        taken, counts = [], {}
-        for v, it in cand:
-            k = it["decision"]
-            if counts.get(k, 0) < per_kind:
-                taken.append((v, it)); counts[k] = counts.get(k, 0) + 1
-        for v, it in cand:
-            if len(taken) >= C.TOP_N_EXPLAINED:
-                break
-            if all(it is not t[1] for t in taken):
-                taken.append((v, it))
-        items = [it for _, it in sorted(taken, key=lambda x: -x[0])[:C.TOP_N_EXPLAINED]]
+    if "cnf_code" in filt and "sku_code" in filt and "batch_no" not in filt and "invoice_no" not in filt:
+        for r in pos[(pos["cnf_code"] == filt["cnf_code"]) & (pos["sku_code"] == filt["sku_code"])].itertuples():
+            dec = {"short": "flag_short", "excess": "flag_excess", "needs_person": "needs_person", "ok": "ok"}[r.status]
+            items.append(_item("pos-%s-%s" % (r.cnf_code, r.sku_code), "stock_position", dec,
+                               "Stock position %s at %s on %s." % (r.sku_code, r.cnf_code, str(sd["latest"])[:10]),
+                               ["stock packs: %g" % r.stock, "normal monthly outward: %.1f" % r.outward_m, "unmet orders per month: %.1f" % r.unmet_m,
+                                "cover months: %s" % ("n/a" if pd.isna(r.cover_months) else "%.2f" % r.cover_months)],
+                               [ev("stock on hand", float(r.stock), "%s rows %s" % (SNAP, r.rows)), ev("normal monthly outward", round(float(r.outward_m), 1), SALES),
+                                ev("excess limit (months)", C.EXCESS_COVER_MONTHS, "Doc 3 Sch. 2 2.2; ruling (Kavita)")]))
+    for f in bf:
+        if _match(f, ("cnf_code", "sku_code", "batch_no")):
+            items.append(_item("batch-%s-%s" % (f["cnf_code"], f["batch_no"]), "batch", "flag_" + f["status"], f["reason"],
+                               ["batch %s" % f["batch_no"], "qty: %g" % f["qty"], "RSL percent: %s" % f.get("rsl_pct"), "days to expiry: %s" % f.get("days_left")],
+                               [ev("RSL percent", f.get("rsl_pct"), f["source"]), ev("expiry date", f.get("expiry_date"), f["source"])]))
+    if "batch_no" in filt and not (set(filt) - {"cnf_code", "sku_code", "batch_no"}) and not any(i["kind"] == "batch" for i in items):
+        b = sd["batches_on_hand"]
+        for r in b[b["batch_no"] == filt["batch_no"]].itertuples():
+            items.append(_item("batch-%s-%s" % (r.cnf_code, r.batch_no), "batch", "ok", "Batch %s is not flagged." % r.batch_no, ["qty: %g" % r.qty_on_hand_packs],
+                               [ev("qty on hand", float(r.qty_on_hand_packs), "%s row %d" % (SNAP, int(r.source_row)))]))
+    for f in df_:
+        if _match(f, ("cnf_code", "sku_code", "batch_no", "invoice_no", "stockist_code")):
+            dec = "flag_possible_fefo_skip" if "POSSIBLE_FEFO_SKIP" in f["flags"] else "flag_" + f["flags"][0].lower()
+            ex = [ev("dispatched batch", f["batch_no"], f["source"]), ev("quantity", f["qty"], f["source"])]
+            facts = ["invoice %s" % f["invoice_no"], "batch %s" % f["batch_no"], "qty: %g" % f["qty"], "invoice date: %s" % f["invoice_date"]]
+            if f["held_older_batch"]:
+                ex.append(ev("older batch held at the prior month-end", f["held_older_batch"], f["held_source"]))
+                ex.append(ev("older batch expiry", f["held_older_expiry"], f["held_source"]))
+                facts += ["older batch held: %s" % f["held_older_batch"], "older batch expiry: %s" % f["held_older_expiry"]]
+            why = ("POSSIBLE only: no warehouse data, month-end stock only." if f["held_older_batch"] else
+                   "RSL %.1f%% on the invoice date is below the %.0f%% floor (X1, Doc 2 7.1): needs the stockist's agreement, not a silent block." % (f["rsl_pct"], C.MIN_RSL * 100))
+            items.append(_item("disp-%s-%s" % (f["invoice_no"], f["batch_no"]), "dispatch", dec, why, facts, ex))
+    if "invoice_no" in filt or "stockist_code" in filt:
+        q = sd["lines"]
+        for k in ("invoice_no", "stockist_code", "sku_code"):
+            if k in filt:
+                q = q[q[k] == filt[k]]
+        for r in q[q["unmet"] > 0].head(C.TOP_N_EXPLAINED).itertuples():
+            items.append(_item("unmet-%s-%s" % (r.invoice_no, r.sku_code), "unmet_order", "flag_unmet_order",
+                               "Order line supplied less than ordered: shown as unmet demand, not low demand.",
+                               ["invoice %s" % r.invoice_no, "ordered: %g" % r.ordered, "supplied: %g" % r.paid],
+                               [ev("ordered", float(r.ordered), SALES), ev("supplied (paid packs)", float(r.paid), SALES)]))
+    if not items:
+        items.append(_item("not-found", "query", "not_found", "No matching record was found in the extracts. Nothing is guessed.",
+                           ["filters: " + ", ".join("%s=%s" % (k, v) for k, v in filt.items())], [ev("filters", str(filt), "no matching rows")]))
+    return items
+
+
+def _top_items(sd: Dict[str, Any], bf: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """No filters: the TOP_N_EXPLAINED most important items, a few of each kind, ranked by rupee value."""
+    pos = sd["pos"]
+    cand: List[tuple] = []                     # (value used for ranking, item)
+    for f in bf:
+        if f["status"] in ("blocked", "at_risk"):
+            cand.append((f["value_inr"], _item("batch-%s-%s" % (f["cnf_code"], f["batch_no"]), "batch", "flag_" + f["status"], f["reason"],
+                         ["%s batch %s at %s" % (f["sku_code"], f["batch_no"], f["cnf_code"]), "qty: %g" % f["qty"], "RSL percent: %s" % f["rsl_pct"], "value INR: %s" % format(int(f["value_inr"]), ",")],
+                         [ev("RSL percent", f["rsl_pct"], f["source"]), ev("value INR", f["value_inr"], f["source"])])))
+    for r in pos[pos["status"] == "excess"].itertuples():
+        cand.append((float(r.value_inr), _item("excess-%s-%s" % (r.cnf_code, r.sku_code), "stock_position", "flag_excess", "Cover is above the %.1f-month limit." % C.EXCESS_COVER_MONTHS,
+                     ["%s at %s" % (r.sku_code, r.cnf_code), "stock packs: %g" % r.stock, "cover months: %.2f" % r.cover_months],
+                     [ev("cover months", round(float(r.cover_months), 2), "%s rows %s; %s" % (SNAP, r.rows, SALES))])))
+    for row in pos[pos["status"] == "short"].sort_values("unmet_m", ascending=False).head(C.TOP_N_EXPLAINED).itertuples():
+        cand.append((float(row.unmet_m) * 100.0, _item("short-%s-%s" % (row.cnf_code, row.sku_code), "stock_position", "flag_short", "Out of stock with unmet orders.",
+                     ["%s at %s" % (row.sku_code, row.cnf_code), "unmet orders per month: %.1f" % row.unmet_m],
+                     [ev("unmet orders per month", round(float(row.unmet_m), 1), SALES)])))
+    per = sd["dispatch_lines"].groupby("cnf_code").agg(n=("fefo_skip", "size"), skips=("fefo_skip", "sum"))
+    for c_, r in per.iterrows():
+        pct = round(100.0 * r["skips"] / r["n"], 1)
+        cand.append((float(r["skips"]) * 1000.0, _item("fefo-%s" % c_, "dispatch", "flag_possible_fefo_skip", "POSSIBLE only: month-end stock, no warehouse data.",
+                     ["%s: %d of %d invoice lines show an older batch held" % (c_, r["skips"], r["n"]), "possible FEFO skip percent: %g" % pct],
+                     [ev("possible FEFO skip lines", int(r["skips"]), SALES + " and " + SNAP), ev("invoice lines checked", int(r["n"]), SALES)])))
+    value_of = {id(it): v for v, it in cand}
+    return sorted(pick_mixed(cand, C.TOP_N_EXPLAINED), key=lambda it: -value_of[id(it)])    # shown highest rupee value first
+
+
+def save_stock_results(state: SankalpState) -> Dict[str, Any]:
+    """Save the tables and pick the items the shared finish will explain: the TOP_N_EXPLAINED by rupee value, or, when the
+    screen filtered by C&F / SKU / batch / invoice / stockist, exactly the matching records (and 'not found' if there are none)."""
+    sd = state["stock_df"]
+    pos = sd["pos"]
+    bf, df_, reqs = state.get("batch_flags", []), state.get("dispatch_flags", []), state.get("return_requests", [])
+    filt = {k: str(v).upper() for k, v in (state.get("params") or {}).items() if k in ("cnf_code", "sku_code", "batch_no", "invoice_no", "stockist_code") and v}
+    items = _filtered_items(sd, bf, df_, filt) if filt else _top_items(sd, bf)
     summary = {
         "snapshot_date": str(sd["latest"])[:10], "pairs": int(len(pos)), "short_pairs": int((pos["status"] == "short").sum()), "excess_pairs": int((pos["status"] == "excess").sum()),
         "zero_outward_pairs": int((pos["status"] == "needs_person").sum()), "batches_blocked": sum(f["status"] == "blocked" for f in bf),

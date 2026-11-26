@@ -18,6 +18,7 @@ import json
 import os
 import re
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -60,21 +61,29 @@ def model_available() -> bool:
     return C.LLM_MODE != "offline" and bool(os.environ.get("OPENROUTER_API_KEY"))
 
 
-def _http_post(url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout: int = 45) -> Dict[str, Any]:
+def _http_post(url: str, headers: Dict[str, str], payload: Dict[str, Any], timeout: Optional[int] = None) -> Dict[str, Any]:
     """POST JSON and return the JSON reply (standard library only, so no extra package is needed). Tests replace this function."""
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout or C.MODEL_TIMEOUT_SECONDS) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
 def _call_model(system: str, user: str, usage: Usage) -> str:
-    """One OpenRouter chat call. Returns the text, counts the tokens (as reported by the API), raises on failure (callers fall back)."""
-    reply = _http_post(
+    """One OpenRouter chat call. Returns the text, counts the tokens (as reported by the API), raises on failure (callers fall back).
+    The urllib timeout only limits each wait for data, so a slow trickle could run longer; the call therefore runs in a worker
+    thread and is abandoned after MODEL_TIMEOUT_SECONDS of WALL-CLOCK time (TimeoutError -> the caller's offline fallback)."""
+    pool = ThreadPoolExecutor(max_workers=1)
+    job = pool.submit(
+        _http_post,
         C.OPENROUTER_BASE_URL.rstrip("/") + "/chat/completions",
         {"Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"], "Content-Type": "application/json",
          "HTTP-Referer": "https://sankalp-pilot.local", "X-Title": "Sankalp pilot"},
         {"model": C.MODEL_NAME, "max_tokens": C.MAX_OUTPUT_TOKENS, "temperature": 0,
          "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+    try:
+        reply = job.result(timeout=C.MODEL_TIMEOUT_SECONDS)
+    finally:
+        pool.shutdown(wait=False)                  # never wait for an abandoned call
     if "error" in reply:
         raise RuntimeError(str(reply["error"])[:200])
     u = reply.get("usage") or {}
