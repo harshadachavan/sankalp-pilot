@@ -24,3 +24,26 @@ def test_an_invented_batch_date_or_invoice_is_caught():
 
 def test_the_fixed_template_always_passes_the_check():
     assert violations(fixed_template(ITEM), ITEM) == []
+
+
+REJECTED = {"id": "line-2", "decision": "reject", "reason": "Stopped at C3.1: OUTSIDE_WINDOW: not within 90 days before expiry",
+            "facts": ["batch K2440124"], "evidence": []}
+NEEDS_PERSON = {"id": "line-3", "decision": "needs_person", "reason": "NO_INVOICE_NOT_APPROVED: a written Area Manager approval is missing.",
+                "facts": [], "evidence": []}
+
+
+def test_a_text_that_contradicts_the_decision_is_caught():
+    assert "verdict:approve" in violations("Recommend approve: batch K2440124 is fine.", REJECTED)
+    assert "verdict:reject" in violations("This claim should be rejected.", NEEDS_PERSON)
+    assert "verdict:approve" in violations("It can be approved.", NEEDS_PERSON)
+
+
+def test_a_text_that_agrees_with_the_decision_passes():
+    assert violations("Recommend reject: batch K2440124 is outside the 90 day window.", REJECTED) == []
+    assert violations("Claim CLM-2607-02627 can be approved.", ITEM) == []
+    assert violations("A written approval from the Area Manager is missing, so a person decides.", NEEDS_PERSON) == []
+
+
+def test_templates_never_fail_the_verdict_check():
+    for it in (ITEM, REJECTED, NEEDS_PERSON):
+        assert violations(fixed_template(it), it) == []

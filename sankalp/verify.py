@@ -2,6 +2,7 @@
 
 The model writes ONE short reason per item. This file then checks that every fact in that text exists in that
 item's OWN evidence, by type (quantity/amount, date, batch, invoice, claim number, stockist, SKU, C&F, limit).
+The text may also not state a verdict (approve / reject) that differs from the item's decision.
 If a fact is missing from the evidence the text is rejected: redraft once, then use the fixed template that
 code fills from the evidence itself (a template cannot fail this check by construction).
 
@@ -23,6 +24,13 @@ _PATTERNS = {
     "cnf": r"\bCF-[A-Z]\d{2}\b",
 }
 _NUMBER = re.compile(r"(?<![A-Za-z0-9/-])\d[\d,]*(?:\.\d+)?")
+# a verdict word: approve/approved/approving, reject/rejected/rejecting (NOT "approval" or "NO_INVOICE_NOT_APPROVED")
+_VERDICT = re.compile(r"\b(approv(?:e|ed|ing)|reject(?:ed|ing)?)\b", re.I)
+
+
+def _verdicts(text: str) -> Set[str]:
+    """The verdicts a text states, as 'approve' / 'reject'."""
+    return {"approve" if w.lower().startswith("approv") else "reject" for w in _VERDICT.findall(text or "")}
 
 
 def _numbers(text: str) -> Set[float]:
@@ -51,6 +59,8 @@ def allowed_facts(item: Dict[str, Any]) -> Dict[str, Set[Any]]:
         for token in allowed[t]:
             nums |= _numbers(str(token).replace("-", " ").replace("/", " "))
     allowed["number"] = nums
+    # a text may only state a verdict that the item's own decision, reason or facts state (so it can never contradict the decision)
+    allowed["verdict"] = _verdicts(" ".join([str(item.get("decision", "")), str(item.get("reason", ""))] + [str(f) for f in item.get("facts", [])]))
     return allowed
 
 
@@ -69,6 +79,8 @@ def violations(text: str, item: Dict[str, Any]) -> List[str]:
     for n in _numbers(stripped):
         if n not in allowed["number"]:
             bad.append("number:%s" % n)
+    for v in sorted(_verdicts(text) - allowed["verdict"]):
+        bad.append("verdict:%s" % v)
     return bad
 
 
