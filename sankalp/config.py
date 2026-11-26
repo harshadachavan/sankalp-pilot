@@ -93,8 +93,10 @@ RECURSION_LIMIT = 400             # LangGraph loop safety (one claim line uses a
 MODEL_NAME = os.environ.get("SANKALP_MODEL") or os.environ.get("MODEL") or "openai/gpt-4o-mini"
 OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
 MAX_OUTPUT_TOKENS = 1200
-# One request makes at most 3 model calls (read the email, explain, one redraft). 3 x 25 s = 75 s stays inside
-# maxDuration = 90 in vercel.json, so a slow model falls back to the offline reader/template instead of a 504.
+# One request makes at most MAX_MODEL_CALLS: read the email once, explain once, and MAX_EXPLANATION_RETRIES redrafts
+# (tests/test_llm.py counts them on a real run). Each call is cut off after MODEL_TIMEOUT_SECONDS of wall-clock time, so
+# 3 x 25 s = 75 s stays inside maxDuration = 90 in vercel.json and a slow model falls back to the offline path, not a 504.
+MAX_MODEL_CALLS = 2 + MAX_EXPLANATION_RETRIES
 MODEL_TIMEOUT_SECONDS = 25
 # LLM_MODE: "auto" = use the model when OPENROUTER_API_KEY is set, else the offline fallback.
 #           "offline" = never call a model (used by tests, so they are free and repeatable).

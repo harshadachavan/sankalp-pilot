@@ -55,4 +55,4 @@ def test_three_model_calls_fit_inside_the_vercel_time_limit():
     import json
     from pathlib import Path
     vercel = json.loads((Path(__file__).resolve().parent.parent / "vercel.json").read_text())
-    assert 3 * C.MODEL_TIMEOUT_SECONDS < vercel["functions"]["api/index.py"]["maxDuration"]
+    assert C.MAX_MODEL_CALLS * C.MODEL_TIMEOUT_SECONDS < vercel["functions"]["api/index.py"]["maxDuration"] <= 300   # 300 s = Hobby ceiling

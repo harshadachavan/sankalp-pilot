@@ -42,3 +42,38 @@ def test_a_model_that_tries_to_change_a_decision_cannot(monkeypatch):
     out = run("claim", "EML-017")
     r = out["results"][0]
     assert r["decision"] == "needs_person" and "999999" not in r["explanation"]
+
+
+def test_one_request_makes_at_most_max_model_calls(monkeypatch):
+    """Worst case on a real run: the model reads the email, then every explanation invents a fact, so verify asks for the
+    redraft. Count the HTTP calls: read + explain + MAX_EXPLANATION_RETRIES redrafts, never more."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(llm.C, "LLM_MODE", "auto")
+    calls = []
+
+    def post(url, headers, payload, timeout=None):
+        calls.append(payload["messages"][0]["content"][:20])
+        if "extract" in payload["messages"][0]["content"]:          # the email reader
+            content = json.dumps([{"product": "Pantoprazole 40", "batch_no": "K2440124", "qty": 5, "unit": "packs"}])
+        else:                                                        # every explanation invents a number
+            content = json.dumps({"line-1": "It is for 999999 packs."})
+        return {"choices": [{"message": {"content": content}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+    monkeypatch.setattr(llm, "_http_post", post)
+    out = run("claim", "EML-001")
+    assert len(calls) == out["usage"]["calls"] == llm.C.MAX_MODEL_CALLS == 3
+
+
+def test_a_slow_model_is_cut_off_by_wall_clock_time(monkeypatch):
+    """The urllib timeout only limits each wait for data; the call itself must stop after MODEL_TIMEOUT_SECONDS in total."""
+    import time
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(llm.C, "LLM_MODE", "auto")
+    monkeypatch.setattr(llm.C, "MODEL_TIMEOUT_SECONDS", 0.2)
+
+    def slow(url, headers, payload, timeout=None):
+        time.sleep(1.5)                                              # e.g. a reply that trickles in
+        return {"choices": [{"message": {"content": "[]"}}], "usage": {}}
+    monkeypatch.setattr(llm, "_http_post", slow)
+    t0 = time.monotonic()
+    lines, how = llm.extract_email_lines("Expiry claim", "batch K2440124 qty 5 packs", llm.Usage())
+    assert time.monotonic() - t0 < 1.0 and how == "offline" and lines   # gave up early and used the offline reader
