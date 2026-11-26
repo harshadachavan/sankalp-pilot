@@ -65,7 +65,7 @@ def intake(state: SankalpState) -> Dict[str, Any]:
     if re.fullmatch(r"EML-\d{3}", raw, re.I):                      # a stored email, looked up by id
         row = d.email_row(raw)
         if row is None:
-            return {"input_type": "status_query", "input_meta": {**meta, "email_id": raw},
+            return {"input_type": "email_not_found", "input_meta": {**meta, "email_id": raw.upper()},
                     "lines": [], **_log("intake: email %s not found in claim_emails.csv" % raw)}
         meta.update({"email_id": row["email_id"], "received_date": str(row["received_date"]),
                      "mailbox_stockist": None if pd.isna(row["stockist_code_by_mailbox_rule"]) else str(row["stockist_code_by_mailbox_rule"]),
@@ -99,8 +99,8 @@ def intake(state: SankalpState) -> Dict[str, Any]:
 
 def route_input(state: SankalpState) -> str:
     """Route route_input: an email goes to the model reader; a register row goes straight to cleaning (one line)."""
-    return {"email": "extract_fields", "register_row": "clean_and_lookup",
-            "status_query": "status_lookup"}.get(state.get("input_type", ""), "not_a_claim")
+    return {"email": "extract_fields", "register_row": "clean_and_lookup", "status_query": "status_lookup",
+            "email_not_found": "status_lookup"}.get(state.get("input_type", ""), "not_a_claim")
 
 
 # ------------------------------------------------------------------------------------------------
@@ -110,7 +110,13 @@ def route_input(state: SankalpState) -> str:
 def status_lookup(state: SankalpState) -> Dict[str, Any]:
     """An email that only asks 'what is the status of CLM-...'. We LOOK UP the claim in the register (never check it)."""
     d = get_data()
-    text = "%s\n%s" % (state.get("input_meta", {}).get("subject", ""), state.get("raw_input", ""))
+    meta = state.get("input_meta", {})
+    if state.get("input_type") == "email_not_found":   # an email id that is not in the mailbox extract: say so, never guess
+        r = {"line_no": 1, "decision": "not_found", "reason": "Email %s is not in claim_emails.csv. Nothing is guessed." % meta.get("email_id"),
+             "reasons": ["EMAIL_NOT_FOUND"], "flags": [], "stop": None, "claim": {}, "owner": C.OWNERS["claim"],
+             "evidence": [ev("email id looked up", meta.get("email_id"), "claim_emails.csv (no such email_id)")]}
+        return {"line_results": [r], **_log("status_lookup: email %s not found" % meta.get("email_id"))}
+    text = "%s\n%s" % (meta.get("subject", ""), state.get("raw_input", ""))
     results = []
     nos = sorted(set(m.upper() for m in re.findall(r"CLM-\d{4}-\d{5}", text, re.I)))
     for i, no in enumerate(nos, 1):
@@ -191,7 +197,8 @@ def clean_and_lookup(state: SankalpState) -> Dict[str, Any]:
                         sku_code=str(g.get("sku_code") or "").upper() or None, batch_no=str(g.get("batch_no") or "").upper() or None,
                         batch_clean=True, qty=float(g.get("qty_claimed") or 0) or None, unit="packs",
                         invoice_ref=R.normalise_invoice_no(g.get("original_invoice_ref")), stated_type=_norm_type(g.get("claim_type")),
-                        approval_text=g.get("remarks"), source=g.get("_source", "pasted row"), claim_value_inr=g.get("claim_value_inr"))
+                        approval_text=g.get("remarks"), source=g.get("_source", "pasted register row"), claim_value_inr=g.get("claim_value_inr"),
+                        origin="register")
         else:                                                           # ---- email line
             sku, how = d.resolve_sku("%s %s" % (rl.get("product") or "", rl.get("source_line") or ""))
             stockist = meta.get("mailbox_stockist")
@@ -199,7 +206,8 @@ def clean_and_lookup(state: SankalpState) -> Dict[str, Any]:
                         cnf_code=d.stockist_cnf(stockist) if stockist else None, sku_code=sku,
                         batch_no=rl.get("batch_no"), batch_clean=rl.get("batch_clean", True), qty=rl.get("qty"), unit=rl.get("unit"),
                         invoice_ref=R.normalise_invoice_no(rl.get("invoice_ref")), stated_type=_norm_type(rl.get("claim_type")),
-                        approval_text=rl.get("approval_text"), is_resend=bool(rl.get("is_resend")), source="%s line %d" % (meta.get("source", "email"), i))
+                        approval_text=rl.get("approval_text"), is_resend=bool(rl.get("is_resend")), source="%s line %d" % (meta.get("source", "email"), i),
+                        origin="email")
             line["notes"].append("SKU read as %s by %s" % (sku, how) if sku else "SKU not identified (%s)" % how)
         # --- C1.3 standardise: boxes -> packs using the SKU pack size ------------------------------
         if line.get("unit") == "boxes" and line.get("qty"):
@@ -244,7 +252,8 @@ def select_line(state: SankalpState) -> Dict[str, Any]:
     upd: Dict[str, Any] = {**clear_line_fields(), "claim": dict(line)}
     ev_rows = [ev("claim line source", line.get("source", "input"), "input")]
     if line.get("stockist_code"):
-        src = "mailbox rule (a hint, not proof of who sent it - M5)" if not str(line.get("source", "")).startswith("expiry_claims") else "expiry_claims.csv"
+        # a register row names its own stockist; an email's stockist is only the mailbox rule's guess
+        src = line["source"] if line.get("origin") == "register" else "mailbox rule (a hint, not proof of who sent it - M5)"
         ev_rows.append(ev("stockist", line["stockist_code"], src))
     for n in line.get("notes", []):
         ev_rows.append(ev("note", n, "clean_and_lookup"))

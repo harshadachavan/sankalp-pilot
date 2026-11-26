@@ -86,3 +86,33 @@ def test_model_text_that_invents_a_fact_is_replaced_by_the_template(monkeypatch)
     r = out["results"][0]
     assert "999999" not in r["explanation"] and "fact check" in r["explanation_source"]
     assert any("redraft" in line for line in out["decision_log"])   # it was given one redraft first
+
+
+def test_unknown_email_id_is_not_found_not_a_status_question():
+    r = run("claim", "EML-999")["results"][0]
+    assert r["decision"] == "not_found" and "EML-999" in r["reason"]
+
+
+def test_tracking_reason_is_computed_from_the_data():
+    out = run("track", "")
+    overall = next(r for r in out["results"] if r["id"] == "track-overall")
+    assert "%.1f%%" % out["summary"]["late_pct"] in overall["reason"]
+    assert "most" not in overall["reason"]                          # no fixed wording that the data may not support
+
+
+def test_explanation_source_says_template_when_the_model_skips_an_item(monkeypatch):
+    """The model worked earlier in the request but returned nothing for this item: the label must say template, not model."""
+    from sankalp import llm
+
+    def fake(items, usage, hints=None):
+        usage.mode = "model"                                        # an earlier model call succeeded
+        return {}                                                   # ... but this one returned no text for the item
+    monkeypatch.setattr(llm, "explain_items", fake)
+    assert run("claim", "CLM-2607-02627")["results"][0]["explanation_source"] == "template"
+
+
+def test_pasted_register_row_names_its_own_stockist_source():
+    row = '{"claim_no": "CLM-2607-02627", "claim_date": "2026-07-29", "stockist_code": "STK0001", "sku_code": "PFL1002", "batch_no": "K2440124", "qty_claimed": 1}'
+    ev_rows = run("claim", row)["results"][0]["evidence"]
+    stockist = next(e for e in ev_rows if e["fact"] == "stockist")
+    assert "mailbox" not in stockist["source"] and stockist["source"] == "pasted register row"

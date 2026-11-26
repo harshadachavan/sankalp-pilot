@@ -71,10 +71,14 @@ def draft_explanation(state: SankalpState) -> Dict[str, Any]:
     expl = dict(state.get("explanation") or {})
     src = dict(state.get("explain_source") or {})
     for i in target:
-        expl[i["id"]] = texts.get(i["id"]) or fixed_template(i)
-        src[i["id"]] = "model" if state["usage"].mode == "model" else "template"
+        template = fixed_template(i)
+        expl[i["id"]] = texts.get(i["id"]) or template
+        # label each text by what actually wrote it: the model can fail (or skip an item) after an earlier model call worked
+        src[i["id"]] = "template" if expl[i["id"]] == template else "model"
+    n_model = sum(src[i["id"]] == "model" for i in target)
     return {"items": items, "explanation": expl, "explain_source": src,
-            "decision_log": ["draft_explanation: %d item(s) explained by %s%s" % (len(target), "the model" if state["usage"].mode == "model" else "the code template", " (redraft)" if failed else "")]}
+            "decision_log": ["draft_explanation: %d item(s) explained, %d by the model and %d by the code template%s" % (
+                len(target), n_model, len(target) - n_model, " (redraft)" if failed else "")]}
 
 
 def verify_numbers(state: SankalpState) -> Dict[str, Any]:
