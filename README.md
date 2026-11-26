@@ -37,7 +37,7 @@ pip install -r requirements-dev.txt
 ```bash
 python -m pytest -q
 ```
-You should see `46 passed`. This includes the supplied test pack (`tests/test_sankalp_suite.py`) and the whole workflow end to end.
+You should see `61 passed`. This includes the supplied test pack (`tests/test_sankalp_suite.py`) and the whole workflow end to end.
 
 ### 4. Run the check set (the accuracy proof)
 ```bash
@@ -101,12 +101,12 @@ For rupees, also set `SANKALP_IN_PRICE`, `SANKALP_OUT_PRICE` (USD per million to
    *Settings, Deployment Protection*, and turn **Vercel Authentication** off for production.
 6. **Check it works**
    ```bash
-   curl https://<your-url>/api/health          # {"status":"ok", ...}
+   curl https://<your-url>/api/health          # {"ok": true, "model_key_set": true, ...}
    ```
    Then open `https://<your-url>/` on a phone, press a sample chip and **Check**.
 
 `vercel.json` already tells Vercel to run `api/index.py`, to include the `cleaned_data`, `sankalp` and `checks` folders, and to allow 60 seconds per request.
-If a request ever times out, raise `maxDuration` there (your plan sets the ceiling).
+`maxDuration` is 90 s: one request makes at most 3 model calls of `MODEL_TIMEOUT_SECONDS` (25 s) each. Keep 3 x the timeout below `maxDuration` (a test checks this).
 
 ### Troubleshooting
 | Problem | Fix |

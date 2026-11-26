@@ -58,3 +58,11 @@ now, why, and what would change it. The numbers live in `sankalp/config.py`. Sou
 - Tracking cannot compute the 10-working-day rule or the 95% C&F target (no verification date in the register).
 - Voice-note transcripts were supplied, not produced here, and should be checked by a native speaker before they are quoted.
 - Unchecked figures from the Final Design review list: "44 to 48% snapshot under-reporting", "INR 3.91 Cr / 640 lines / INR 3.29 Cr". INR 3.91 Cr is reproduced as Hooghly's total stock value on 30 Sep 2026; the other two are not.
+
+## Changes after the code review (Nov 2026)
+
+- **An unknown email id is `not_found`.** `EML-999` used to come back as "a status question with no claim number". It now says the email is not in `claim_emails.csv` (G6: nothing is guessed).
+- **The explanation may not contradict the decision.** `verify.py` now also rejects a model text that says approve/reject when the item's own decision, reason or facts do not. "approval" and `NO_INVOICE_NOT_APPROVED` are not verdicts. A redraft, then the template, as for an invented fact. It is strict on purpose: a negated "not approved" in a needs-a-person text also falls back to the template.
+- **New config entries (no value changed):** `PRICE_DROP_DAYS = 30` (R21), `ALLOCATION_BASE_FROM/TO` (FY25), `MONTHLY_SNAPSHOTS_FROM = 2026-04-30` (data fact), `HOOGHLY_CNF = "CF-E01"`, `MODEL_TIMEOUT_SECONDS = 25`.
+- **The stock branch reads `DISPATCH_LOOKBACK_MONTHS`.** It read `SCHEME_LOOKBACK_MONTHS` by mistake; both are 3, so no number changed.
+- **Model timeout 25 s, Vercel `maxDuration` 90 s.** A request makes at most 3 model calls; a slow model now falls back to the offline reader/template instead of a 504.

@@ -8,7 +8,7 @@ Read `docs/decision_log.md` first: it lists every assumption and every place the
 ## Commands
 ```
 pip install -r requirements-dev.txt     # Python 3.10+ (3.12 recommended)
-python -m pytest -q                      # 46 tests, offline and free
+python -m pytest -q                      # 61 tests, offline and free
 python checks/run_checks.py              # the 36-record check set (must print 36 / 36)
 uvicorn api.index:app --port 8765        # run locally, open http://127.0.0.1:8765
 ```
