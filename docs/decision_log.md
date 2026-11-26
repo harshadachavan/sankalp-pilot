@@ -52,8 +52,8 @@ now, why, and what would change it. The numbers live in `sankalp/config.py`. Sou
 
 ## Known gaps (said plainly)
 
-- The pilot has **not been deployed** from this repository by me: the Vercel steps in the README are for you to run.
-- The **model path has not been run against a live key**, so token and rupee cost are **not measured**. `scripts/measure_cost.py` measures them; its `--estimate` mode is labelled an estimate.
+- Deployed on Vercel at https://sankalp-pilot-peach.vercel.app by the project owner. Vercel passes the function the rewrite target, so `vercel.json` carries the original path as `?__p=` and `api/index.py` restores it (see the comment in `normalise_path`).
+- Token cost was **measured on 10 claim emails** through OpenRouter: average 520 input + 156 output tokens per request, 2.0 model calls (sample of 10, not a full month). Rupees per request are **not stated**: set `SANKALP_IN_PRICE`, `SANKALP_OUT_PRICE`, `SANKALP_USD_INR` from the model's current price and re-run `scripts/measure_cost.py`.
 - The check set (36 records) was written by hand from the policy and the data, and its expected answers are not yet signed off by a second person (`hand_verified`).
 - Tracking cannot compute the 10-working-day rule or the 95% C&F target (no verification date in the register).
 - Voice-note transcripts were supplied, not produced here, and should be checked by a native speaker before they are quoted.

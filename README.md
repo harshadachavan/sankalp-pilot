@@ -105,7 +105,7 @@ For rupees, also set `SANKALP_IN_PRICE`, `SANKALP_OUT_PRICE` (USD per million to
    ```
    Then open `https://<your-url>/` on a phone, press a sample chip and **Check**.
 
-`vercel.json` already tells Vercel to run `api/index.py`, to include the `cleaned_data`, `sankalp` and `checks` folders, and to allow 60 seconds per request.
+`vercel.json` already tells Vercel to run `api/index.py`, to include the `cleaned_data`, `sankalp` and `checks` folders, and to allow 90 seconds per request.
 `maxDuration` is 90 s: one request makes at most 3 model calls of `MODEL_TIMEOUT_SECONDS` (25 s) each. Keep 3 x the timeout below `maxDuration` (a test checks this).
 
 ### Troubleshooting
