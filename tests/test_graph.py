@@ -140,3 +140,13 @@ def test_a_register_row_looked_up_by_claim_number_cites_its_own_row():
     stockist = next(e for e in r["evidence"] if e["fact"] == "stockist")
     assert stockist["source"].startswith("expiry_claims.csv row ") and stockist["source"].split()[-1].isdigit()
     assert "origin" not in r["claim"] and "pre_stop" not in r["claim"]       # internal tags stay out of the output
+
+
+def test_every_cnf_code_has_one_form_so_stock_matches_its_sales():
+    """165 snapshot rows wrote CFE01 for CF-E01. Read as written they made a 7th C&F whose stock matched no sales."""
+    from sankalp.data import get_data
+    d = get_data()
+    codes = set(d.snapshot["cnf_code"]) | set(d.sales["cnf_code"]) | set(d.claims["cnf_code"]) | set(d.stockist["cnf_code"])
+    assert codes == {"CF-E01", "CF-N01", "CF-N02", "CF-S01", "CF-S02", "CF-W01"}
+    s = run("stock", "")["summary"]
+    assert s["pairs"] == 216 and s["zero_outward_pairs"] == 0                 # 6 C&Fs x 36 SKUs; no stock without its sales

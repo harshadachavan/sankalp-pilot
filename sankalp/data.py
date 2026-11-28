@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 
 from . import config
+from . import rules as R
 
 
 def ev(fact: str, value: Any, source: str) -> Dict[str, Any]:
@@ -48,6 +49,10 @@ class Data:
             for col in ("batch_no", "stockist_code", "sku_code", "cnf_code"):
                 if col in df.columns:
                     df[col] = df[col].astype("string").str.strip().str.upper()
+        # one form for every C&F code: the stock snapshot writes CFE01 for CF-E01 in 165 rows (the cnf_city column agrees),
+        # which made a 7th "C&F" whose stock matched no sales. Rewritten here, on load; the supplied CSV is not edited.
+        for df in (self.claims, self.sales, self.snapshot, self.stockist):
+            df["cnf_code"] = df["cnf_code"].map(lambda x: R.normalise_cnf_code(x) if isinstance(x, str) else x).astype("string")
         self.claims["claim_no"] = self.claims["claim_no"].astype("string").str.strip().str.upper()
         self.sales["invoice_no"] = self.sales["invoice_no"].astype("string").str.strip().str.upper()
         self.claims["original_invoice_ref"] = self.claims["original_invoice_ref"].astype("string").str.strip().str.upper()

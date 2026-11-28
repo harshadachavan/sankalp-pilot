@@ -73,6 +73,14 @@ def normalise_invoice_no(text: Optional[str]) -> str:
     return re.sub(r"^INV[-/ ]", "INV/", t).replace("-", "/") if t.startswith("INV") else t
 
 
+def normalise_cnf_code(text: Optional[str]) -> str:
+    """C1.3 - C&F codes arrive as CF-E01 or, in 165 stock snapshot rows, CFE01 (hyphen dropped). Store one standard form.
+    Only the exact 'CF + region letter + 2 digits' shape is rewritten; anything else is left as written (never guessed)."""
+    t = (text or "").strip().upper()
+    m = re.fullmatch(r"CF-?([NSEW]\d{2})", t)
+    return "CF-%s" % m.group(1) if m else t
+
+
 def boxes_to_packs(boxes: float, pack_size: Optional[int]) -> Optional[float]:
     """C1.3 - boxes -> packs using the SKU master pack size. No pack number = None (a person decides)."""
     if pack_size is None:
