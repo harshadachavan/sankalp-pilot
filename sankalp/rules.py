@@ -41,6 +41,18 @@ def iso(x: Any) -> str:
 # Stage 1 - get the claim ready
 # ------------------------------------------------------------------------------------------------
 
+def check_pasted_text(text: str) -> Optional[str]:
+    """Input gate - pasted claim text must be long enough to hold a claim and short enough to be one email.
+    Returns the plain error to show, or None when the text may go on. Code only: no model call is spent on "hi"."""
+    n = len((text or "").strip())
+    if n < C.MIN_TEXT_CHARS:
+        return ("Too short to be a claim (%d characters, at least %d needed). Paste the stockist's email, an email id "
+                "(EML-022), a claim number (CLM-2607-02627) or a register row." % (n, C.MIN_TEXT_CHARS))
+    if n > C.MAX_TEXT_CHARS:
+        return "Too long for one email (%d characters, at most %d). Paste one email at a time." % (n, C.MAX_TEXT_CHARS)
+    return None
+
+
 def validate_claim_number_format(claim_no: Optional[str]) -> Dict[str, Any]:
     """R20 - if a claim number is quoted it must be CLM-yymm-nnnnn with month 01..12. Blank is fine."""
     if claim_no is None or str(claim_no).strip() == "" or str(claim_no).strip().upper() == "NAN":

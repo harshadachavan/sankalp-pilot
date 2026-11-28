@@ -67,3 +67,9 @@ now, why, and what would change it. The numbers live in `sankalp/config.py`. Sou
 - **The stock branch reads `DISPATCH_LOOKBACK_MONTHS`.** It read `SCHEME_LOOKBACK_MONTHS` by mistake; both are 3, so no number changed.
 - **Model timeout 25 s of wall-clock time per call, Vercel `maxDuration` 90 s.** A request makes at most `MAX_MODEL_CALLS = 3` (read, explain, one redraft; a test counts them on a real run). The urllib timeout only limits each wait for data, so the call runs in a worker thread and is abandoned after 25 s; a slow model falls back to the offline reader/template instead of a 504.
 - **The two `tests/test_cases_catalog` files stay.** Nothing reads them, but they are supplied course material.
+
+## Input gate (Nov 2026)
+- **Pasted claim text is checked in code before any model call** (`rules.check_pasted_text`, called first in `intake`). Under `MIN_TEXT_CHARS = 15` characters ("hi", "test") or over `MAX_TEXT_CHARS = 5000` is a plain error and ends at `error_end`: no model call, no token cost. Assumption: the 30 real emails are 38 to 368 characters, and a test checks every one of them still passes. An email id, a claim number and a JSON row are exact formats and skip the gate.
+- **A result code alone settled is not sent to the model to explain.** `NOT_A_CLAIM`, `EMAIL_NOT_FOUND` and `CLAIM_NOT_FOUND` (`NO_MODEL_REASONS`) use the fixed template; nothing was checked, so the model has nothing to add. Before, a non-claim message skipped the reading call but still paid for the explaining call.
+- **No link check.** Unlike a public chat desk, the pilot never opens a link and the text is data (hard rule 5). No real email contains a link; if one did, blocking the claim would hide it from the claims team. Revisit if links start to appear.
+- **Not a topic-word check either.** `classify_email_intent` already decides in code (batch, quantity or claim number) whether text is a claim; text with none goes to `not_a_claim`, now free.

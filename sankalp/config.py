@@ -86,6 +86,14 @@ TOP_N_ROWS_SHOWN = 25             # how many table rows the screen shows per lis
 AS_OF_DATE = date(2026, 9, 30)    # the extracts end here; "today" for ages and cover (assumption, logged)
 RECURSION_LIMIT = 400             # LangGraph loop safety (one claim line uses about 8 steps)
 
+# Input gate (assumption, logged): pasted claim text is checked in code BEFORE any model call. An email id, a claim number
+# and a JSON register row are exact formats and skip the gate. The 30 real emails in claim_emails.csv are 38 to 368
+# characters, so these limits stop "hi" and a runaway paste without touching a real email.
+MIN_TEXT_CHARS = 15               # shorter pasted text is a plain error: "hi", "test", "ok thanks"
+MAX_TEXT_CHARS = 5000             # longer pasted text is a plain error: paste one email at a time
+# Results that code alone settles (nothing was checked, so the model has nothing to explain): the fixed template is used.
+NO_MODEL_REASONS = ("NOT_A_CLAIM", "EMAIL_NOT_FOUND", "CLAIM_NOT_FOUND")
+
 # Model. The model only (1) reads an email into fields and (2) explains finished results.
 # It never decides, and it can never change a rule result (see sankalp/verify.py).
 # Reached through OpenRouter. Use any model id from https://openrouter.ai/models (default is a small, cheap one).

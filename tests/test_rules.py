@@ -125,3 +125,11 @@ def test_k6_free_goods_cap_is_portfolio_wide():
 def test_k2_scheme_window_dates():
     assert R.scheme_window_ok(date(2026, 9, 22)) and R.scheme_window_ok(date(2026, 9, 30))
     assert not R.scheme_window_ok(date(2026, 9, 21)) and not R.scheme_window_ok(date(2026, 8, 25))
+
+
+def test_input_gate_lets_every_real_email_through_and_stops_a_greeting():
+    from sankalp.data import get_data
+    assert all(R.check_pasted_text(str(b)) is None for b in get_data().emails["body"])   # 30 real emails, 38-368 chars
+    assert "Too short" in R.check_pasted_text("hi")
+    assert "Too long" in R.check_pasted_text("x" * (C.MAX_TEXT_CHARS + 1))
+    assert R.check_pasted_text("x" * C.MIN_TEXT_CHARS) is None                         # the limit itself is allowed

@@ -77,3 +77,48 @@ def test_a_slow_model_is_cut_off_by_wall_clock_time(monkeypatch):
     t0 = time.monotonic()
     lines, how = llm.extract_email_lines("Expiry claim", "batch K2440124 qty 5 packs", llm.Usage())
     assert time.monotonic() - t0 < 1.0 and how == "offline" and lines   # gave up early and used the offline reader
+
+
+def _counting_model(monkeypatch):
+    """A model key is set and every HTTP call is counted (the fake replies with nothing useful)."""
+    calls = []
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(llm.C, "LLM_MODE", "auto")
+
+    def post(url, headers, payload, timeout=None):
+        calls.append(url)
+        return {"choices": [{"message": {"content": "{}"}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+    monkeypatch.setattr(llm, "_http_post", post)
+    return calls
+
+
+def test_a_greeting_is_stopped_by_the_input_gate_before_any_model_call(monkeypatch):
+    calls = _counting_model(monkeypatch)
+    for text in ("hi", "hello", "ok thanks", "  test  "):
+        out = run("claim", text)
+        assert "Too short to be a claim" in out["error"] and out["results"] == []
+    assert calls == []                                              # not one model call spent
+
+
+def test_a_runaway_paste_is_stopped_before_any_model_call(monkeypatch):
+    calls = _counting_model(monkeypatch)
+    out = run("claim", "Batch K2440124 qty 5. " * 400)               # about 8,800 characters
+    assert "Too long for one email" in out["error"] and calls == []
+
+
+def test_a_message_that_is_not_a_claim_costs_no_model_call(monkeypatch):
+    """Long enough to pass the gate, but no batch, quantity or claim number: code hands it to a person, template text."""
+    calls = _counting_model(monkeypatch)
+    r = run("claim", "Dear team, please send me the new scheme circular for this quarter. Regards")["results"][0]
+    assert r["decision"] == "needs_person" and r["explanation_source"] == "template" and calls == []
+
+
+def test_an_unknown_email_id_costs_no_model_call(monkeypatch):
+    calls = _counting_model(monkeypatch)
+    assert run("claim", "EML-999")["results"][0]["decision"] == "not_found" and calls == []
+
+
+def test_a_real_claim_email_still_goes_to_the_model(monkeypatch):
+    calls = _counting_model(monkeypatch)
+    run("claim", "EML-009")
+    assert len(calls) >= 1                                          # the gate never blocks a real claim
