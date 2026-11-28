@@ -1,4 +1,5 @@
 # Runtime packages (Vercel installs exactly this file). Pinned so the pilot behaves the same everywhere.
+### Packages required
 fastapi==0.128.8
 pandas==2.3.3
 numpy>=1.26,<3
