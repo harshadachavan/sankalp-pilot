@@ -75,7 +75,7 @@ now, why, and what would change it. The numbers live in `sankalp/config.py`. Sou
 - **Not a topic-word check either.** `classify_email_intent` already decides in code (batch, quantity or claim number) whether text is a claim; text with none goes to `not_a_claim`, now free.
 
 ## C&F codes in the stock snapshot (Nov 2026)
-- **165 rows of `cnf_stock_snapshot.csv` write the C&F code without its hyphen** (`CFE01` for `CF-E01`, and the same for all six C&Fs). The `cnf_city` column on those rows agrees (CFE01 = Kolkata = CF-E01). Every other extract uses the hyphen.
+- **165 rows of `cnf_stock_snapshot.csv` write the C&F code without its hyphen** (`CFE01` for `CF-E01`, and the same for all six C&Fs). The `cnf_city` column on those rows agrees (CFE01 = Kolkata = CF-E01). Every other extract uses the hyphen. The course's own cleaned set (`attach/data_clean.zip`, `cleaning_log.csv`, rule "C&F code format") already rewrites exactly these 165 rows; the `cleaned_data/` copy used here missed them.
 - Read as written, they made a 7th "C&F" whose stock matched no sales: 227 C&F-SKU pairs instead of 216, 11 "zero outward" pairs (all of them this bug), and 12 batches called at risk only because their sales were not found.
 - **Fixed on load** in `data.py` with `rules.normalise_cnf_code`: only the exact shape `CF` + region letter + 2 digits is rewritten; anything else is left as written. The supplied CSV is not edited.
 - Stock figures that change: pairs 227 -> 216; zero-outward 11 -> 0; batches at risk 87 -> 75; value at risk INR 2,33,47,783 -> 2,08,28,982; excess pairs 23 -> 24; CDC return requests 33 -> 35; early warnings 40 -> 42; dispatch lines flagged 2,357 -> 2,393. Tracking, scheme and all 36 check-set answers are unchanged.
