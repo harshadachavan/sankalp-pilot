@@ -71,7 +71,8 @@ def _claim_items(line_results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         ] if x]
         extra = [{"fact": "rule %s" % rr["rule"], "value": rr["detail"], "source": "rule"} for rr in r.get("rule_results", [])]
         items.append({"id": "line-%s" % r["line_no"], "kind": "claim_line", "decision": r["decision"], "reason": r["reason"], "facts": facts,
-                      "evidence": list(r.get("evidence", [])) + extra, "owner": r.get("owner")})
+                      "evidence": list(r.get("evidence", [])) + extra, "owner": r.get("owner"),
+                      "template_only": bool(r.get("reasons")) and all(x in C.NO_MODEL_REASONS for x in r["reasons"])})
     return items
 
 
@@ -82,7 +83,8 @@ def draft_explanation(state: SankalpState) -> Dict[str, Any]:
     failed = state.get("failed_ids") or []
     target = [i for i in items if i["id"] in failed] if failed else items
     hints = {i["id"]: state.get("violations", {}).get(i["id"], []) for i in target} if failed else None
-    texts = llm.explain_items(target, state["usage"], hints)
+    # a result code alone settled (not a claim, not found) is not sent to the model: the template says it all, for free
+    texts = llm.explain_items([i for i in target if not i.get("template_only")], state["usage"], hints)
     expl = dict(state.get("explanation") or {})
     src = dict(state.get("explain_source") or {})
     for i in target:

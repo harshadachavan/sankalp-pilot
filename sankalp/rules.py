@@ -41,6 +41,18 @@ def iso(x: Any) -> str:
 # Stage 1 - get the claim ready
 # ------------------------------------------------------------------------------------------------
 
+def check_pasted_text(text: str) -> Optional[str]:
+    """Input gate - pasted claim text must be long enough to hold a claim and short enough to be one email.
+    Returns the plain error to show, or None when the text may go on. Code only: no model call is spent on "hi"."""
+    n = len((text or "").strip())
+    if n < C.MIN_TEXT_CHARS:
+        return ("Too short to be a claim (%d characters, at least %d needed). Paste the stockist's email, an email id "
+                "(EML-022), a claim number (CLM-2607-02627) or a register row." % (n, C.MIN_TEXT_CHARS))
+    if n > C.MAX_TEXT_CHARS:
+        return "Too long for one email (%d characters, at most %d). Paste one email at a time." % (n, C.MAX_TEXT_CHARS)
+    return None
+
+
 def validate_claim_number_format(claim_no: Optional[str]) -> Dict[str, Any]:
     """R20 - if a claim number is quoted it must be CLM-yymm-nnnnn with month 01..12. Blank is fine."""
     if claim_no is None or str(claim_no).strip() == "" or str(claim_no).strip().upper() == "NAN":
@@ -59,6 +71,14 @@ def normalise_invoice_no(text: Optional[str]) -> str:
     if t in ("", "NAN", "NONE"):
         return ""
     return re.sub(r"^INV[-/ ]", "INV/", t).replace("-", "/") if t.startswith("INV") else t
+
+
+def normalise_cnf_code(text: Optional[str]) -> str:
+    """C1.3 - C&F codes arrive as CF-E01 or, in 165 stock snapshot rows, CFE01 (hyphen dropped). Store one standard form.
+    Only the exact 'CF + region letter + 2 digits' shape is rewritten; anything else is left as written (never guessed)."""
+    t = (text or "").strip().upper()
+    m = re.fullmatch(r"CF-?([NSEW]\d{2})", t)
+    return "CF-%s" % m.group(1) if m else t
 
 
 def boxes_to_packs(boxes: float, pack_size: Optional[int]) -> Optional[float]:

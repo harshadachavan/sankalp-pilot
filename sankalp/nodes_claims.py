@@ -90,6 +90,9 @@ def intake(state: SankalpState) -> Dict[str, Any]:
         except ValueError:
             return {"input_type": "none", "error": "The JSON row could not be read."}
     else:
+        gate = R.check_pasted_text(raw)                             # input gate: code, before any model call
+        if gate:
+            return {"input_type": "none", "error": gate, **_log("intake: pasted text stopped by the input gate (%d characters)" % len(raw))}
         itype = "email"
         meta["source"] = "pasted text"
     meta["received_date"] = meta.get("received_date") or C.AS_OF_DATE.isoformat()
